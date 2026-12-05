@@ -1,9 +1,7 @@
 <mujoco model="Tetheria_Aero_Hand_Open_RightHand">
   <compiler angle="radian" meshdir="assets/"/>
 
-  <option timestep="0.01" integrator="Euler" iterations="5" ls_iterations="8">
-    <flag eulerdamp="disable"/>
-  </option>
+  <option timestep="0.001" integrator="implicitfast"/>
 
   <custom>
     <numeric data="30" name="max_contact_points"/>
@@ -59,7 +57,7 @@
       </default>
 
       <!-- armature = rotor inertia * gear ratio^2 = 0.371* 1e-7 * 205*205 = 0.001559127 -->
-      <joint axis="0 0 -1" damping="0.02" armature="0.001559127" frictionloss="0.02"/>
+      <joint axis="0 0 -1" damping="0.02" armature="0.001559127" frictionloss="0.02" solreflimit="0.004 1"/>
 
       <default class="rot">
         <joint range="0 1.5708" damping="0.1"/>
@@ -103,12 +101,24 @@
         <tendon stiffness="352" springlength="0.011376" width="0.001" rgba="0 0.5 0.5 1" group="2"/>
       </default>
 
-      <default class="mcp_tendon">
-        <tendon width="0.001" rgba="1 0 0 1" group="2"/>
-      </default>
-
       <default class="flex_tendon">
         <tendon width="0.001" rgba="0 0 1 1" group="2"/>
+      </default>
+
+      <!-- A servo's spool, modelled as a slider that pulls on its cable.
+           Position is the length of cable wound up, in m. The slider carries
+           the servo's rotor inertia and friction, converted with the 9 mm
+           spool radius: armature = 0.001559127 / 0.009^2,
+           frictionloss = 0.076667 / 0.009. -->
+      <default class="spool">
+        <joint type="slide" axis="0 0 -1" range="0 0.08" damping="0" armature="19.2485" frictionloss="8.5185"/>
+        <site group="4" size="0.0005"/>
+      </default>
+
+      <!-- A cable from a spool to a finger. It cannot get longer than its
+           range, and goes slack when shorter. -->
+      <default class="cable">
+        <tendon limited="true" solreflimit="0.004 1" width="0.001" rgba="1 0 0 1" group="2"/>
       </default>
 
     </default>
@@ -197,6 +207,27 @@
         <site name="palm_collision_3" pos="-0.014 -0.0170 0.076" group="3" size="0.0001"/>
         <geom name="palm_collision_4" size="0.006 0.006 0.006" pos="-0.036 -0.0045 0.081" quat="-0.5 -0.5 -0.5 0.5" type="box"/>
         <site name="palm_collision_4" pos="-0.036 -0.0170 0.061" group="3" size="0.0001"/>
+
+        <body name="index_spool" pos="0.031 -0.017 0.0560">
+          <inertial pos="0 0 0" mass="0.0001" diaginertia="1e-9 1e-9 1e-9"/>
+          <joint name="index_spool" class="spool"/>
+          <site name="index_spool" class="spool"/>
+        </body>
+        <body name="middle_spool" pos="0.009 -0.017 0.0560">
+          <inertial pos="0 0 0" mass="0.0001" diaginertia="1e-9 1e-9 1e-9"/>
+          <joint name="middle_spool" class="spool"/>
+          <site name="middle_spool" class="spool"/>
+        </body>
+        <body name="ring_spool" pos="-0.014 -0.017 0.0560">
+          <inertial pos="0 0 0" mass="0.0001" diaginertia="1e-9 1e-9 1e-9"/>
+          <joint name="ring_spool" class="spool"/>
+          <site name="ring_spool" class="spool"/>
+        </body>
+        <body name="pinky_spool" pos="-0.036 -0.017 0.0410">
+          <inertial pos="0 0 0" mass="0.0001" diaginertia="1e-9 1e-9 1e-9"/>
+          <joint name="pinky_spool" class="spool"/>
+          <site name="pinky_spool" class="spool"/>
+        </body>
 
         <geom name="palm_collision_5" size="0.029 0.01 0.023" pos="-0.028 -0.0015 0.034" quat="0.420605 -0.420605 -0.568411 -0.568411" type="box" group="3"/>
         <geom name="palm_collision_6" size="0.016 0.044 0.015" pos="0.0 0.007 0.07" quat="-0.5 -0.5 -0.5 0.5" type="box" group="3"/>
@@ -471,7 +502,7 @@
 
         <body name="right_t_link" pos="0.026317 -0.0175 0.02956" quat="0.579233 -0.40557 0.405572 -0.579235">
           <inertial pos="-0.000792597 0.00920489 0.00837042" quat="0.968785 -0.231969 -0.0564922 0.066746" mass="0.00893482" diaginertia="1.11708e-06 8.42419e-07 4.36164e-07"/>
-          <joint name="right_thumb_cmc_abd" pos="0 0 0" axis="0 1 0" range="0 1.7453" class="thumb_cmc"/>
+          <joint name="right_thumb_cmc_abd" pos="0 0 0" axis="0 1 0" range="0 1.7453" class="thumb_cmc" frictionloss="0.076667"/>
           <geom type="mesh" mesh="right_t_link" class="visual"/>
           <geom name="th_mp_collision" size="0.015 0.008 0.008" pos="-0.01 0.015 0.005" type="box"/>
 
@@ -492,6 +523,17 @@
           <site name="th_t_tendon1_s2" pos="0.00035 0.0145 0.011" group="4" size="0.0001"/>
           <geom name ="th_t_tendon1_g2" rgba="0 1 0 1" size="0.0025 0.0025" pos="0.0017 0.0135 0.0203" quat="0.707 0 -0.707 0" type="cylinder" class="visual" group="2"/>
           <site name="th_t_tendon1_s3" pos="0.0017 0.0165 0.0203" group="4" size="0.001"/>
+
+          <body name="thumb_flex_spool" pos="0 0.0018 -0.0230">
+            <inertial pos="0 0 0" mass="0.0001" diaginertia="1e-9 1e-9 1e-9"/>
+            <joint name="thumb_flex_spool" class="spool"/>
+            <site name="thumb_flex_spool" class="spool"/>
+          </body>
+          <body name="thumb_tendon_spool" pos="0 0.0145 -0.0230">
+            <inertial pos="0 0 0" mass="0.0001" diaginertia="1e-9 1e-9 1e-9"/>
+            <joint name="thumb_tendon_spool" class="spool"/>
+            <site name="thumb_tendon_spool" class="spool"/>
+          </body>
 
           <!-- Spring 0 first link part -->
           <site name="th_t_spring0_s0" pos="-0.0038 0.021 0.0125" group="4" size="0.001"/>
@@ -546,7 +588,8 @@
   </worldbody>
 
   <tendon>
-    <spatial name="if_tendon0" class="mcp_tendon">
+    <spatial name="if_tendon0" class="cable" range="0 0.13">
+      <site site="index_spool"/>
       <site site="palm_collision_1"/>
       <geom geom ="if_proximal_tendon0_g0" sidesite="if_proximal_tendon0_s0"/>
       <site site="if_proximal_tendon0_s1"/>
@@ -579,7 +622,8 @@
       <site site="if_proximal_spring1_s0"/>
     </spatial>
 
-    <spatial name="mf_tendon0" class="mcp_tendon">
+    <spatial name="mf_tendon0" class="cable" range="0 0.13">
+      <site site="middle_spool"/>
       <site site="palm_collision_2"/>
       <geom geom ="mf_proximal_tendon0_g0" sidesite="mf_proximal_tendon0_s0"/>
       <site site="mf_proximal_tendon0_s1"/>
@@ -612,7 +656,8 @@
       <site site="mf_proximal_spring1_s0"/>
     </spatial>
 
-    <spatial name="rf_tendon0" class="mcp_tendon">
+    <spatial name="rf_tendon0" class="cable" range="0 0.13">
+      <site site="ring_spool"/>
       <site site="palm_collision_3"/>
       <geom geom ="rf_proximal_tendon0_g0" sidesite="rf_proximal_tendon0_s0"/>
       <site site="rf_proximal_tendon0_s1"/>
@@ -645,7 +690,8 @@
       <site site="rf_proximal_spring1_s0"/>
     </spatial>
 
-    <spatial name="pf_tendon0" class="mcp_tendon">
+    <spatial name="pf_tendon0" class="cable" range="0 0.13">
+      <site site="pinky_spool"/>
       <site site="palm_collision_4"/>
       <geom geom ="pf_proximal_tendon0_g0" sidesite="pf_proximal_tendon0_s0"/>
       <site site="pf_proximal_tendon0_s1"/>
@@ -678,7 +724,8 @@
       <site site="pf_proximal_spring1_s0"/>
     </spatial>
 
-    <spatial name="th_tendon1" class="mcp_tendon">
+    <spatial name="th_tendon1" class="cable" range="0 0.06">
+      <site site="thumb_flex_spool"/>
       <site site="th_t_tendon0_s0"/>
       <geom geom ="th_t_tendon0_g0"/>
       <site site="th_t_tendon0_s1"/>
@@ -689,7 +736,8 @@
       <site site="th_mcp_tendon0_s0"/>
     </spatial>
 
-    <spatial name="th_tendon2" class="flex_tendon">
+    <spatial name="th_tendon2" class="cable" range="0 0.132">
+      <site site="thumb_tendon_spool"/>
       <site site="th_t_tendon1_s0"/>
       <geom geom ="th_t_tendon1_g0"/>
       <site site="th_t_tendon1_s1"/>
@@ -718,25 +766,28 @@
 
   </tendon>
 
+  <!-- One actuator per servo, in the firmware's channel order. The control
+       is the force on the spool in N, or the torque on the thumb abduction
+       joint in N·m. -->
   <actuator>
-    <position name="right_index_A_tendon" tendon="if_tendon0" ctrlrange="0.058520 0.110387" kp="10000" />
-    <position name="right_middle_A_tendon" tendon="mf_tendon0" ctrlrange="0.058520 0.110387" kp="10000" />
-    <position name="right_ring_A_tendon" tendon="rf_tendon0" ctrlrange="0.058520 0.110387" kp="10000" />
-    <position name="right_pinky_A_tendon" tendon="pf_tendon0" ctrlrange="0.058520 0.110387" kp="10000"/>
-    <position name="right_thumb_A_cmc_abd" joint="right_thumb_cmc_abd" class="thumb_cmc" kp = "1" />
-    <position name="right_th1_A_tendon" tendon="th_tendon1" ctrlrange="0.026152 0.038389" kp="10000" />
-    <position name="right_th2_A_tendon" tendon="th_tendon2" ctrlrange="0.081568 0.112138" kp="10000" />
+    <motor name="thumb_abd" joint="right_thumb_cmc_abd"/>
+    <motor name="thumb_flex" joint="thumb_flex_spool"/>
+    <motor name="thumb_tendon" joint="thumb_tendon_spool"/>
+    <motor name="index" joint="index_spool"/>
+    <motor name="middle" joint="middle_spool"/>
+    <motor name="ring" joint="ring_spool"/>
+    <motor name="pinky" joint="pinky_spool"/>
   </actuator>
 
 
+  <!-- Cable tension in N. -->
   <sensor>
-    <tendonpos name="len_if" tendon="if_tendon0"/>
-    <tendonpos name="len_mf" tendon="mf_tendon0"/>
-    <tendonpos name="len_rf" tendon="rf_tendon0"/>
-    <tendonpos name="len_pf" tendon="pf_tendon0"/>
-    <tendonpos name="len_th1" tendon="th_tendon1"/>
-    <tendonpos name="len_th2" tendon="th_tendon2"/>
-    <jointpos name="len_th_abd" joint="right_thumb_cmc_abd"/>
+    <tendonlimitfrc name="thumb_flex_tension" tendon="th_tendon1"/>
+    <tendonlimitfrc name="thumb_tendon_tension" tendon="th_tendon2"/>
+    <tendonlimitfrc name="index_tension" tendon="if_tendon0"/>
+    <tendonlimitfrc name="middle_tension" tendon="mf_tendon0"/>
+    <tendonlimitfrc name="ring_tension" tendon="rf_tendon0"/>
+    <tendonlimitfrc name="pinky_tension" tendon="pf_tendon0"/>
   </sensor>
 
   <equality>

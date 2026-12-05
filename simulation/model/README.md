@@ -8,4 +8,38 @@ Licensed under Apache-2.0, see `LICENSE`.
 Copied: `right_hand.xml`, `scene_right.xml` and the meshes they reference.
 Not copied: the left hand and the unused meshes.
 
-Changes from upstream: none yet. List them here when the files are edited.
+## Changes from upstream
+
+In `right_hand.xml`:
+
+- **Spools:** each of the six cables now starts at a spool, a slider that
+  carries the servo's rotor inertia and friction. The spools for the two
+  thumb cables sit on the thumb base, where upstream starts those cables.
+- **Cables:** the six actuated tendons have a maximum length and no minimum,
+  so they pull and go slack but never push.
+- **Actuators:** the seven tendon-length and joint-angle actuators are
+  replaced by force actuators on the spools and a torque actuator on the
+  thumb abduction joint, in the firmware's channel order.
+- **Thumb abduction joint:** friction raised to the servo's 0.077 N·m.
+- **Sensors:** the tendon length sensors are replaced by cable tension
+  sensors.
+- **Solver:** 1 ms time step, `implicitfast` integrator and default solver
+  iterations, instead of 10 ms, Euler and 5 iterations.
+- **Joint limits:** stiffer (`solreflimit="0.004 1"`). With the upstream
+  limits a finger's first joint was pulled 0.03 rad past its end stop, where
+  the cable's routing around the joint jumps by 8 mm.
+
+In `scene_right.xml`:
+
+- The `home` keyframe is removed. It no longer fits the model's joints and
+  actuators.
+
+## Known problems kept from upstream
+
+- Every finger joint carries the full rotor inertia of a servo as armature.
+  With the spools this inertia is counted twice. Removing it made the solver
+  violate the joint couplings and cable limits, so it stays for now.
+- The joint damping is high. Moving an empty finger takes 23 N to 34 N of
+  cable tension, about half of what the servo can pull.
+- The thumb cables start on the thumb base, so turning the thumb sideways
+  does not pull on them as it does on the real hand.

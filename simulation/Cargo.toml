@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+morpheus-servo = { path = "../servo" }
 # `download-static-mujoco` fetches a prebuilt static MuJoCo 3.17.0 at build
 # time (from the binding author's fork; checksums are pinned in the crate).
 # It is the only automatic option on macOS. To link another build instead,

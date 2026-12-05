@@ -4,7 +4,7 @@ This is the working plan for the simulation side of Morpheus. The README
 describes the overall idea; this file records what we found when we looked at
 simulating the hand, what we decided, and what to do next.
 
-Status as of 2026-12-05: steps 1.1 to 1.4 are done. Next is 1.5.
+Status as of 2026-12-05: step 1 is done except for the open points in 1.6. Next is step 2.
 
 ## Decision: MuJoCo
 
@@ -127,28 +127,46 @@ simulated shaft.
 
 ### 1.5 Connect it to the hand model
 
-- Replace the upstream tendon-length actuators with force actuators that can
-  only pull.
-- Convert between spool angle and tendon length using the 9 mm pulley radius.
-- The thumb abduction servo drives its joint directly and needs its own case.
-- Edit the copy in `simulation/model/` and list each change in its README.
-- Tighten the simulation settings (smaller time step, more solver iterations).
+Done. `morpheus_simulation::Hand` steps the model in `simulation/model/` with
+seven servos. The model changes are listed in `simulation/model/README.md`.
+
+- Each cable runs from a spool, which carries the servo's rotor inertia and
+  friction. A cable has a maximum length and goes slack below it, so it
+  cannot push.
+- The thumb abduction servo drives its joint directly.
+- At start-up the spools wind up the slack, so the open hand reads the
+  firmware's `extend` positions. A finger then closes fully within the
+  firmware's 3278 counts.
+- The simulation runs with 1 ms steps at about 18 µs per step.
 
 ### 1.6 Validate without hardware
 
-- The cable never pushes.
-- An empty hand closes in the time the speed setting implies.
-- Stalling against a rigid object gives the current that matches the torque
-  limit.
-- Fingertip force and closing speed are in line with what upstream publishes
-  for the real hand.
-- Rerun the open/close sweep and compare with the idealised upstream
-  actuators.
+Partly done, in `simulation/tests/hand.rs`.
+
+- Passes: the cables never push, a cable goes slack when the spool outruns
+  the finger, and a stalled finger reads exactly the current limit while its
+  cable carries the matching tension.
+- **Closing is too slow.** An empty finger closes in 0.8 s. Upstream quotes
+  about 1.2 open-close cycles per second, which is 0.4 s. The cause is the
+  upstream joint damping: moving an empty finger takes about half the servo's
+  pull, so the servo runs at half speed. With a tenth of the damping it takes
+  0.6 s, but the joints then close in a different order. We keep the upstream
+  values until we can compare with the real hand.
+- **End stops cause tension peaks.** When a joint reaches its limit at speed,
+  the spool's momentum loads the cable with up to 570 N for a few
+  milliseconds. The real cable is rated for 680 N. Whether the real hand sees
+  such peaks is unknown.
+- Not done: fingertip force (about 12 N on the real hand). It needs an object
+  to press on and moves to step 2.
+- Not done: the comparison with the upstream actuators. They command tendon
+  length directly, so there is no current to compare.
 
 ### 1.7 List what must be calibrated on the real hand
 
 Friction, the torque-to-current relation, the position loop gains and the
-empty-hand baseline can only be confirmed with measured current traces.
+empty-hand baseline can only be confirmed with measured current traces. So
+can the finger joint damping and the closing time (see 1.6). The full list is
+the table of unknowns in `simulation/SERVO.md`.
 
 ## Open questions
 
