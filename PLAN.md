@@ -4,7 +4,7 @@ This is the working plan for the simulation side of Morpheus. The README
 describes the overall idea; this file records what we found when we looked at
 simulating the hand, what we decided, and what to do next.
 
-Status as of 2026-12-05: investigation done, no code in the repository yet.
+Status as of 2026-12-05: step 1.2 is done, step 1.1 is in `simulation/SERVO.md`.
 
 ## Decision: MuJoCo
 
@@ -89,11 +89,20 @@ the firmware reports. It is what turns tendon tension into a current reading.
 
 ### 1.2 Check that Rust can drive MuJoCo
 
-Load the upstream hand model through `mujoco-rs`, step it, and read tendon
-lengths and forces. If this fails, the simulation falls back to Python and the
-servo model stays in Rust.
+Done. `simulation/examples/hand_check.rs` loads the upstream hand through
+`mujoco-rs` 7.2, closes and reopens it, and reads tendon lengths and actuator
+forces. The simulation stays in Rust.
 
-Steps 1.1 and 1.2 are independent and can be done together.
+- It runs on MuJoCo 3.17.0, the version the bindings target, at about 20 µs
+  per step. The forces match finding 1 (+29 N on the index tendon with the
+  hand open).
+- On macOS the bindings cannot download the official MuJoCo build. The crate
+  uses their `download-static-mujoco` feature, which fetches a static build
+  from the binding author's fork.
+- The example takes the path to the upstream model as an argument. The
+  upstream model is not vendored into this repository yet.
+- Not covered: soft bodies. That is where 3.17 and 4.1 differ, and it matters
+  for step 2.
 
 ### 1.3 Define the servo model as a standalone Rust crate
 
