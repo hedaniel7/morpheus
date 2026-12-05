@@ -79,13 +79,17 @@ the firmware reports. It is what turns tendon tension into a current reading.
 
 ### 1.1 Write down what we are modelling
 
-- From the firmware: the exact commands, their units and ranges, and how the
-  torque limit and temperature cutoff behave.
-- From the Feetech HLS3606M datasheet and register table: stall torque,
-  no-load speed, stall current, and the units of the current reading. These
-  are not verified yet.
-- Output: a short spec in `simulation/`, with a list of values we could not
-  find and have to guess until we have hardware.
+Done, in `simulation/SERVO.md`. The points that change the rest of the plan:
+
+- The firmware's "torque" is a current. The torque limit, the torque command
+  and the current reading are the same quantity in the same unit. The servo
+  model should work in current and derive torque from it.
+- No official datasheet was found. The scale of the current reading is in
+  doubt: the documented 6.5 mA per unit does not fit the 1.3 A stall current.
+- The default speed limit is effectively no limit, and the firmware has no
+  command for acceleration.
+- The firmware caches readings every 10 ms and applies the thermal limit only
+  when a command arrives.
 
 ### 1.2 Check that Rust can drive MuJoCo
 
@@ -99,8 +103,8 @@ forces. The simulation stays in Rust.
 - On macOS the bindings cannot download the official MuJoCo build. The crate
   uses their `download-static-mujoco` feature, which fetches a static build
   from the binding author's fork.
-- The example takes the path to the upstream model as an argument. The
-  upstream model is not vendored into this repository yet.
+- The right-hand model is copied into `simulation/model/`, so we edit it in
+  place instead of overlaying upstream.
 - Not covered: soft bodies. That is where 3.17 and 4.1 differ, and it matters
   for step 2.
 
@@ -132,8 +136,7 @@ engine.
   only pull.
 - Convert between spool angle and tendon length using the 9 mm pulley radius.
 - The thumb abduction servo drives its joint directly and needs its own case.
-- Apply this as an overlay on the upstream files so that upstream updates can
-  still be pulled.
+- Edit the copy in `simulation/model/` and list each change in its README.
 - Tighten the simulation settings (smaller time step, more solver iterations).
 
 ### 1.6 Validate without hardware

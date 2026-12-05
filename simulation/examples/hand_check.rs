@@ -4,9 +4,10 @@
 //! the upstream actuators, and prints tendon lengths and actuator forces.
 //!
 //! ```sh
-//! git clone https://github.com/Chestnut-Robotics/aero-open-sim
-//! cargo run --release --example hand_check -- aero-open-sim/mujoco/scene_right.xml
+//! cargo run --release --example hand_check
 //! ```
+//!
+//! Pass a path to load another model instead of `simulation/model/`.
 
 use std::time::Instant;
 
@@ -15,7 +16,7 @@ use mujoco_rs::prelude::*;
 fn main() {
     let path = std::env::args()
         .nth(1)
-        .expect("usage: hand_check <path to scene_right.xml>");
+        .unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/model/scene_right.xml").into());
 
     let model = MjModel::from_xml(&path).expect("could not load the model");
     let mut data = MjData::new(&model);

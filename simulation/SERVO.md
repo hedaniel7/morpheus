@@ -168,8 +168,111 @@ with 6.5 mA per unit.
 
 ## Servo properties
 
-_Pending: datasheet and register table research._
+No official Feetech datasheet or register table for the HLS3606M was found.
+Each value below says where it comes from:
+
+- **Library:** Feetech's Arduino library for HLS servos, `HLSCL.h` and
+  `HLSCL.cpp` in [FTServo_Arduino], read directly. Reliable for register
+  addresses and for what each call writes. It states no units.
+- **Wiki:** a third-party description of the HLS register table on the
+  [AIFitLab wiki]. It covers the HLS series and names no model.
+- **SDK:** the upstream Python SDK, written for this hand.
+- **Listing:** a seller's page for the HLS3606M, linked from the upstream bill
+  of materials.
+- **Paper:** the upstream authors' [paper] on the hand. Read through a
+  summarising tool, not checked against the PDF.
+- **HL-3606:** retailer pages for the "HL-3606", which appears to be the same
+  servo. Seen only as search result snippets.
+
+[FTServo_Arduino]: https://github.com/ftservo/FTServo_Arduino/tree/main/src
+[AIFitLab wiki]: https://wiki.aifitlab.com/feetech-servo-motor-docs/feetech-hls-servo-memory-table-analysis
+[paper]: https://arxiv.org/html/2608.28578
+
+### Registers the firmware uses
+
+| Address | Name in the library | Unit | Source of the unit |
+|---|---|---|---|
+| 28 | (protection current) | 6.5 mA | Wiki |
+| 33 | Mode | 0 position, 1 speed, 2 current | Library |
+| 41 | Acceleration | 8.7°/s², 0 means no limit | Wiki |
+| 42 | Goal position | counts, bit 15 is the sign | Library |
+| 44 | Goal torque | 6.5 mA, bit 15 is the sign | Wiki |
+| 46 | Goal speed | 0.732 rpm (50 counts/s) | Wiki, SDK |
+| 56 | Present position | counts | Library |
+| 58 | Present speed | 0.732 rpm (50 counts/s) | Wiki, SDK |
+| 63 | Present temperature | °C | Wiki, SDK |
+| 69 | Present current | 6.5 mA | Wiki, SDK |
+
+Two facts from the library shape the model:
+
+- **The torque limit is a current limit.** The position write puts its
+  "torque" argument into register 44, the same register that torque mode
+  uses as its target. The firmware's torque limit, its torque command and its
+  current reading are therefore all the same quantity in the same unit. This
+  matches homing, which sets the limit to 950 and waits for the reading to
+  reach 950.
+- **The default speed limit is no limit.** 32766 units would be 24,000 rpm.
+  With the defaults, a position command moves the servo as fast as the motor
+  allows, and the acceleration of 0 does not limit it either.
+
+So in position mode the servo runs a position loop whose output current is
+capped at the torque limit, and in torque mode it regulates current to the
+target. Torque at the spool follows from current. The servo model should use
+current as its internal quantity and derive torque from it, not the reverse.
+
+### Motor and gearbox
+
+| Property | Value | Source |
+|---|---|---|
+| Stall torque | 6 kg·cm (0.59 N·m) at 6 V | Listing, Paper |
+| No-load speed | 0.09 s per 60° (111 rpm) at 6 V | Listing |
+| Gear ratio | 205:1 | Paper |
+| Rotor inertia | 3.71e-8 kg·m², 1.56e-3 kg·m² at the output | Paper |
+| Motor | coreless | Listing |
+| Encoder | magnetic, 4096 counts per revolution | Paper, firmware |
+| Stall current | 1.3 A at 6 V | HL-3606 |
+| No-load current | 150 mA at 6 V | HL-3606 |
+| Rated point | 1.5 kg·cm at 350 mA | HL-3606 |
+| Torque constant | 4.5 kg·cm/A (0.44 N·m/A at the output) | HL-3606 |
+| Supply | 6 V | upstream docs |
+
+Derived for the hand:
+
+- Stall tension on a 9 mm spool: 0.59 N·m / 9 mm = 65 N. The paper says about
+  66 N.
+- No-load tendon speed: 111 rpm on a 9 mm spool is 105 mm/s. A finger's
+  45 mm of travel takes at least 0.43 s.
+
+### Figures to validate against
+
+Published for the real hand (step 1.6):
+
+| Figure | Value | Source |
+|---|---|---|
+| Fingertip force | about 12 N (the project page says 10 N) | upstream docs, Paper |
+| Open and close | about 1.2 full cycles per second | upstream docs, Paper |
+| Step response, 10% to 90% | fingers 120 ms, thumb 80 to 100 ms | Paper |
+| Supply current, all seven servos | at most 8 A to 10 A | upstream docs |
 
 ## Unknowns
 
-_Pending._
+Values the model needs that we could not find, or where the sources disagree.
+Until we have current traces from the real hand, the model uses the guess in
+the last column and keeps it as a parameter.
+
+| Unknown | Why it matters | Working guess |
+|---|---|---|
+| Scale of the current reading | The Wiki and SDK say 6.5 mA per unit. Then the default limit of 700 is 4.6 A and the homing threshold of 950 is 6.2 A, far above the 1.3 A stall current, and seven servos would exceed the 8 A supply. Either the unit is smaller, the reading is not supply current (the Wiki calls it "phase current"), or the stall figure is for a different servo. | Keep raw units internally. Assume the servo stalls at a reading near 1000, so that 950 is reachable in homing as the firmware expects. Convert to mA only for display. |
+| Torque per unit of current | Follows from the row above. | Linear, 0.59 N·m at the stall reading. |
+| Current at no load and friction | The rated point (350 mA at 1.5 kg·cm) does not lie on the line through stall, so current is not simply proportional to torque. Gearbox friction at 205:1 is large and probably direction dependent. | Constant friction torque plus a term proportional to load, fitted to the three HL-3606 points. |
+| Backdrivability | Decides whether a finger holds its grip when current drops, and what the reading shows when the object pushes back. | Not backdrivable below a friction threshold. |
+| Position loop gains | Decide the step response and how current rises on contact. | Tuned so the simulated finger meets the 120 ms step response. |
+| Meaning of speed 0 and acceleration 0 | The Wiki says acceleration 0 is the maximum. Speed 0 is not documented. | Both mean no limit. |
+| Whether the reading is filtered | A filter would delay and smooth contact detection. | No filter, sampled every 10 ms as the firmware does. |
+| Thermal behaviour | No thermal resistance or capacity is published. The servo's own limit is 70 °C by default (Wiki), the same as the firmware's cutoff, so the two may interact. | First-order model, heating with current squared. Lowest priority. |
+| Servo overcurrent protection | Register 28 is set to 1023 by the firmware. The Wiki describes a protection time of 2 s by default. Whether it trips in a sustained grasp is unknown. | Not modelled. |
+| Supply voltage sag | Speed and stall torque scale with voltage, and seven servos stalling together load the supply. | Fixed 6 V. |
+| Finger tendon travel | 45.3 mm from the firmware's endpoints, 51.9 mm in the upstream MuJoCo model. | Use the firmware's endpoints. Check in step 1.5 where the simulated finger ends up. |
+| HL-3606 is the HLS3606M | The electrical figures come from the HL-3606 pages. | Assume they are the same servo. |
+
+Everything in this table belongs on the calibration list of step 1.7.
