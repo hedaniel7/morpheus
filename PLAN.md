@@ -4,7 +4,7 @@ This is the working plan for the simulation side of Morpheus. The README
 describes the overall idea; this file records what we found when we looked at
 simulating the hand, what we decided, and what to do next.
 
-Status as of 2026-12-05: step 1.2 is done, step 1.1 is in `simulation/SERVO.md`.
+Status as of 2026-12-05: steps 1.1 to 1.4 are done. Next is 1.5.
 
 ## Decision: MuJoCo
 
@@ -108,27 +108,22 @@ forces. The simulation stays in Rust.
 - Not covered: soft bodies. That is where 3.17 and 4.1 differ, and it matters
   for step 2.
 
-### 1.3 Define the servo model as a standalone Rust crate
+### 1.3 and 1.4 The servo model as a standalone Rust crate
 
-No MuJoCo dependency, so it can be unit tested alone and reused with another
-engine.
+Done, in `servo/`. It has no MuJoCo dependency and is tested against a
+simulated shaft.
 
-- Input per time step: the current command, the spool angle and velocity, and
-  the time step.
-- Output: the torque the servo applies, and the reported position, velocity,
-  current and temperature.
-
-### 1.4 Implement in layers, testing each
-
-1. Position mode: follow the commanded speed and acceleration, with a position
-   loop that produces torque, clamped to the torque limit.
-2. Torque mode.
-3. Motor limits: available torque drops as speed rises.
-4. Current: calculated from torque, plus friction losses, quantised to the
-   servo's reporting units. This is the layer that serves the goal of
-   modelling current faithfully.
-5. Temperature: a simple heating and cooling model, enough to trigger the
-   firmware's hot-motor torque clamp. Lowest priority.
+- Input per time step: the command, the shaft angle and velocity, and the time
+  step. Output: the motor torque and the four readings.
+- Current is the internal quantity. Position mode is a position loop that
+  asks for a current, capped at the limit; torque mode asks for it directly.
+  Back-EMF then limits the current available at speed, and torque follows
+  from current.
+- The crate does not apply friction or inertia. It provides both as
+  parameters, and the physics engine has to give them to the spool (step 1.5).
+- The position loop is explicit and needs a time step near 1 ms.
+- Guessed and waiting for hardware: the loop gains, the thermal constants and
+  the scale of the current reading.
 
 ### 1.5 Connect it to the hand model
 

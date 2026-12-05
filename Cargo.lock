@@ -310,6 +310,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "morpheus-servo"
+version = "0.1.0"
+
+[[package]]
 name = "morpheus-simulation"
 version = "0.1.0"
 dependencies = [
