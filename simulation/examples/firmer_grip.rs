@@ -1,9 +1,10 @@
-//! A heavy, slippery mug: the skill starts with a light grip and grips
-//! firmer after every failed lift.
+//! A heavy mug: the skill starts with a light grip and grips firmer after
+//! every slip it senses. (The mug's friction has no effect yet: MuJoCo takes
+//! the larger of the two sides, the hand's 0.8.)
 //!
 //! ```sh
 //! cargo run --release --example firmer_grip
-//! cargo run --release --example firmer_grip -- 0.7 0.25   # mass in kg, friction
+//! cargo run --release --example firmer_grip -- 1.8 0.8    # mass in kg, friction
 //! ```
 
 use morpheus_control::signals::ForceModel;
@@ -13,8 +14,8 @@ use morpheus_simulation::sim_hand::SimHand;
 
 fn main() {
     let mut args = std::env::args().skip(1).map(|a| a.parse::<f64>().unwrap());
-    let mass = args.next().unwrap_or(1.8);
-    let friction = args.next().unwrap_or(0.20);
+    let mass = args.next().unwrap_or(3.0);
+    let friction = args.next().unwrap_or(0.8);
     let mug = PickObject::Mug { mass, friction };
 
     let params = PickParams {

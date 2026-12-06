@@ -16,6 +16,10 @@ pub struct PickParams {
     pub current_limit: u16,
     /// How far the thumb flexes toward the fingers, 0 (open) to 65535.
     pub thumb_flexion: u16,
+    /// How far the thumb tip curls (its tendon), 0 (open) to 65535.
+    pub thumb_tip: u16,
+    /// How long after the fingers the thumb starts flexing, in s.
+    pub thumb_delay: f64,
     /// Time to move the wrist to the grasp position, in s.
     pub approach_time: f64,
     /// Longest wait for contact after the fingers start closing, in s.
@@ -35,7 +39,11 @@ impl Default for PickParams {
         Self {
             grasp_offset: [-0.105, -0.05, 0.017],
             current_limit: 700,
-            thumb_flexion: 18_340,
+            // Fully: the thumb closes until it meets the object. It starts
+            // after the fingers; at the same time it knocks the mug over.
+            thumb_flexion: CLOSED,
+            thumb_tip: 0,
+            thumb_delay: 0.3,
             approach_time: 0.8,
             contact_timeout: 1.5,
             settle_time: 0.3,
@@ -139,8 +147,8 @@ pub fn calibrate(hand: &mut impl Hand, current_limit: u16, away: [f64; 3]) -> Ba
 }
 
 /// Approaches the object, grasps it, lifts it and holds it up.
-pub fn pick(
-    hand: &mut impl Hand,
+pub fn pick<H: Hand>(
+    hand: &mut H,
     params: &PickParams,
     baseline: &Baseline,
     force: &ForceModel,
@@ -155,15 +163,26 @@ pub fn pick(
     // Turn the thumb across and close until the fingers feel the object.
     let mut goals = [0; CHANNELS];
     goals[channel::THUMB_ABDUCTION] = CLOSED;
-    goals[channel::THUMB_FLEXION] = params.thumb_flexion;
     for c in channel::FINGERS {
         goals[c] = CLOSED;
     }
     hand.set_positions(goals, params.current_limit);
+    // The thumb flexes `thumb_delay` after the fingers start closing.
+    let thumb_at = log.samples.len() + secs(params.thumb_delay);
+    let flex_thumb = |hand: &mut H, goals: &mut [u16; CHANNELS]| {
+        goals[channel::THUMB_FLEXION] = params.thumb_flexion;
+        goals[channel::THUMB_TENDON] = params.thumb_tip;
+        hand.set_positions(*goals, params.current_limit);
+    };
+    let mut thumb_sent = false;
     let mut contact = [None; 4];
     let closing_from = log.samples.len();
     let timeout = secs(params.contact_timeout);
     while log.samples.len() - closing_from < timeout && contact.iter().any(Option::is_none) {
+        if !thumb_sent && log.samples.len() >= thumb_at {
+            flex_thumb(hand, &mut goals);
+            thumb_sent = true;
+        }
         log.tick(hand);
         let now = log.samples.len() - 1;
         // Standing still can only be judged once there is a full window.
@@ -177,6 +196,12 @@ pub fn pick(
                 contact[i] = Some(log.time);
             }
         }
+    }
+    if !thumb_sent {
+        while log.samples.len() < thumb_at {
+            log.tick(hand);
+        }
+        flex_thumb(hand, &mut goals);
     }
     log.wait(hand, params.settle_time);
 
