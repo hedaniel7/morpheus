@@ -7,8 +7,7 @@ publish.workspace = true
 
 [dependencies]
 morpheus-servo = { path = "../servo" }
-# `download-static-mujoco` fetches a prebuilt static MuJoCo 3.17.0 at build
-# time (from the binding author's fork; checksums are pinned in the crate).
-# It is the only automatic option on macOS. To link another build instead,
-# drop the feature and set MUJOCO_STATIC_LINK_DIR or MUJOCO_DYNAMIC_LINK_DIR.
-mujoco-rs = { version = "7.2.0", features = ["download-static-mujoco", "viewer", "renderer-winit-fallback"] }
+# A fork of mujoco-rs 7.2.0 that targets MuJoCo 4.1.0. It links the MuJoCo
+# library in .mujoco/lib (see .cargo/config.toml), which
+# scripts/setup-mujoco.sh sets up on macOS and Linux.
+mujoco-rs = { git = "https://github.com/hedaniel7/mujoco-rs", branch = "mujoco-4.1", version = "7.2.0", features = ["viewer", "renderer-winit-fallback"] }

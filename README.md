@@ -93,5 +93,15 @@ simulation to the real hand if the simulated current behaves like the real one.
 Open question: how the control code connects to the simulation (for example a
 virtual serial port, or TCP).
 
+To build it, MuJoCo 4.1.0 has to be set up once per checkout:
+
+```sh
+scripts/setup-mujoco.sh   # then: cargo test, cargo run --example pick_demo
+```
+
+On Linux the script downloads the official release. On macOS it uses the
+installed app: run `brew install --cask mujoco` and open MuJoCo.app once first,
+so that macOS lets other programs load its library.
+
 
 [aero-open-sim]: https://github.com/Chestnut-Robotics/aero-open-sim

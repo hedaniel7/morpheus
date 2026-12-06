@@ -139,10 +139,15 @@ impl Object {
             }
         };
         geom.set_mass(self.mass);
-        // The object's contact parameters win over the hand's: MuJoCo
-        // averages the two sides' `solref`, weighted by `solmix`.
+        // The object's contact parameters win over the hand's: with a higher
+        // `priority`, MuJoCo takes solref, solimp, friction and condim from
+        // the object alone. Friction and condim would otherwise be the max of
+        // both sides, so set them to the hand's values where those are larger
+        // (its default class: condim 6, friction 0.8 0.02 0.002).
         *geom.solref_mut() = [self.contact_time, 1.0];
-        geom.set_solmix(1e6);
+        geom.set_priority(1);
+        geom.set_condim(6);
+        *geom.friction_mut() = [1.0, 0.02, 0.002];
 
         // Start 3 mm above the palm, so that the object settles onto it.
         let [nx, _, nz] = PALM_NORMAL;

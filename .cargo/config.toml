@@ -1,0 +1,3 @@
+# mujoco-rs links the MuJoCo library that scripts/setup-mujoco.sh puts here.
+[env]
+MUJOCO_DYNAMIC_LINK_DIR = { value = ".mujoco/lib", relative = true }
