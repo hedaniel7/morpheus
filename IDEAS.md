@@ -98,6 +98,20 @@ A rough ladder, easiest first:
 Later: stacking cups, pairing socks, packing a box, unpacking groceries,
 washing up, folding clothes.
 
+## Long-term
+
+- **Hand versus parallel gripper, measured by throughput.** Most kitchen
+  manipulation work uses parallel grippers; Morpheus uses a multi-fingered
+  hand on purpose. Run both on the same kitchen tasks in simulation, for
+  example in RoboCasa's MuJoCo kitchens, and score them by throughput:
+  finished tasks per minute, failures and retries included, not only the
+  success rate. Pulkit Agrawal (MIT) argues that throughput should be the
+  main metric and that a robot's redundancy helps it. Whether more fingers
+  really raise throughput is the question to answer, not the premise. The
+  comparison serves a statement about the hand; it should not become a
+  benchmark for its own sake (see Parked). Touch sensing would come much
+  later.
+
 ## Parked
 
 Ideas we looked at and put aside, so we don't rediscover them every week:
