@@ -2,7 +2,8 @@
 //! picks the mug from each spot.
 //!
 //! ```sh
-//! cargo run --release --example camera_error
+//! cargo run --release --example camera_error                 # the whole map, ~1 min
+//! cargo run --release --example camera_error -- --view 10 -5 # one cell, in a window
 //! ```
 
 use morpheus_control::signals::ForceModel;
@@ -51,6 +52,32 @@ fn main() {
         params.current_limit,
         [-0.1, 0.0, 0.0],
     );
+
+    // `--view dx dy`: play one cell in a window, errors in mm.
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--view") {
+        let mm = |k: usize| {
+            args[i + k]
+                .parse::<f64>()
+                .expect("--view needs dx dy in mm")
+                / 1000.0
+        };
+        let mut hand = MisplacedCamera {
+            hand: SimHand::new(pick_hand_with(mug)).with_viewer(),
+            error: [mm(1), mm(2), 0.0],
+        };
+        let attempt = skill::pick(&mut hand, &params, &baseline, &force);
+        println!(
+            "lifted {:.1} cm, slip sensed: {}, missed: {}",
+            attempt.lifted * 100.0,
+            attempt.slipped,
+            attempt.missed()
+        );
+        while hand.hand.viewer_open() {
+            hand.tick();
+        }
+        return;
+    }
 
     let steps = [-0.015, -0.01, -0.005, 0.0, 0.005, 0.01, 0.015];
     println!(
