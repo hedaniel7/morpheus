@@ -1,0 +1,10 @@
+[package]
+name = "morpheus-control"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# No dependencies on purpose: the same code drives the simulation and, later,
+# the real hand. Both only have to implement the `Hand` trait.
+[dependencies]

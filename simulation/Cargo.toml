@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+morpheus-control = { path = "../control" }
 morpheus-servo = { path = "../servo" }
 # A fork of mujoco-rs 7.2.0 that targets MuJoCo 4.1.0. It links the MuJoCo
 # library in .mujoco/lib (see .cargo/config.toml), which

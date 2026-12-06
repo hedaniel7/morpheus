@@ -682,6 +682,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "morpheus-control"
+version = "0.1.0"
+
+[[package]]
 name = "morpheus-servo"
 version = "0.1.0"
 
@@ -689,6 +693,7 @@ version = "0.1.0"
 name = "morpheus-simulation"
 version = "0.1.0"
 dependencies = [
+ "morpheus-control",
  "morpheus-servo",
  "mujoco-rs",
 ]

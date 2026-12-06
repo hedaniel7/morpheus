@@ -9,6 +9,7 @@
 //! [`scene`] puts an object in the hand's palm.
 
 pub mod scene;
+pub mod sim_hand;
 
 use std::path::Path;
 
