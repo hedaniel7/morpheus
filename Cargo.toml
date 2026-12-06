@@ -6,3 +6,9 @@ members = ["servo", "simulation"]
 edition = "2024"
 license = "Apache-2.0"
 publish = false
+
+# glutin's macOS backend always picks a 4.1 Core profile, which MuJoCo cannot
+# render with. The vendored copy prefers the legacy profile; see
+# vendor/glutin/src/api/cgl/config.rs.
+[patch.crates-io]
+glutin = { path = "vendor/glutin" }
