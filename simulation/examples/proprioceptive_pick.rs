@@ -4,6 +4,7 @@
 //!
 //! ```sh
 //! cargo run --release --example proprioceptive_pick
+//! cargo run --release --example proprioceptive_pick -- --view
 //! cargo run --release --example proprioceptive_pick -- --csv attempt.csv
 //! ```
 
@@ -26,6 +27,9 @@ fn main() {
     let baseline = skill::calibrate(&mut calibration, params.current_limit, [-0.1, 0.0, 0.0]);
 
     let mut hand = SimHand::new(pick_hand_with(PickObject::mug()));
+    if std::env::args().any(|a| a == "--view") {
+        hand = hand.with_viewer();
+    }
     let attempt = skill::pick(&mut hand, &params, &baseline, &force);
 
     let band = force.uncertainty();
@@ -43,6 +47,11 @@ fn main() {
     skill::place(&mut hand, &params);
     let object = hand.object_position();
     println!("placed at z = {:.3} m", object[2]);
+
+    // Keep the window open until it is closed.
+    while hand.viewer_open() {
+        hand.tick();
+    }
 
     if let Some(path) = csv {
         std::fs::write(&path, attempt.to_csv()).expect("could not write the CSV");

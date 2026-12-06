@@ -19,7 +19,7 @@ through what the firmware reports: servo position and current.
 Run it against the simulation:
 
 ```sh
-cargo run --release --example proprioceptive_pick
+cargo run --release --example proprioceptive_pick -- --view   # with a window
 cargo test --release -p morpheus-simulation --test control
 ```
 

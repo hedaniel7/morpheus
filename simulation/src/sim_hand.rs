@@ -1,8 +1,11 @@
 //! The simulated hand as the control code sees it: firmware units, readings
 //! every 10 ms, wrist and object position from the physics.
 
+use std::time::{Duration, Instant};
+
 use morpheus_control::{CHANNELS, TICK};
 use morpheus_servo::Command;
+use mujoco_rs::viewer::MjViewer;
 
 use crate::{Hand, RIGHT_HAND};
 
@@ -11,6 +14,7 @@ pub struct SimHand {
     hand: Hand,
     wrist: [f64; 3],
     wrist_quat: [f64; 4],
+    viewer: Option<MjViewer>,
 }
 
 impl SimHand {
@@ -22,7 +26,27 @@ impl SimHand {
             hand,
             wrist,
             wrist_quat,
+            viewer: None,
         }
+    }
+
+    /// Opens a window that shows the hand, and slows the simulation down to
+    /// real time.
+    ///
+    /// # Panics
+    /// Panics if the window cannot be opened.
+    pub fn with_viewer(mut self) -> Self {
+        let viewer = MjViewer::builder()
+            .max_user_geoms(0)
+            .build_passive(self.hand.data().model())
+            .expect("could not open the viewer window");
+        self.viewer = Some(viewer);
+        self
+    }
+
+    /// Whether a viewer window is open.
+    pub fn viewer_open(&self) -> bool {
+        self.viewer.as_ref().is_some_and(|v| v.running())
     }
 
     /// The simulation behind it, for checks the real hand could not make.
@@ -82,8 +106,16 @@ impl morpheus_control::Hand for SimHand {
     }
 
     fn tick(&mut self) {
+        let start = Instant::now();
         for _ in 0..(TICK / self.hand.timestep()).round() as usize {
             self.hand.step();
+        }
+        if let Some(viewer) = self.viewer.as_mut().filter(|v| v.running()) {
+            viewer.sync_data(self.hand.data_mut());
+            viewer.render().expect("viewer render failed");
+            if let Some(rest) = Duration::from_secs_f64(TICK).checked_sub(start.elapsed()) {
+                std::thread::sleep(rest);
+            }
         }
     }
 }
