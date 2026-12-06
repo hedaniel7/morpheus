@@ -80,6 +80,16 @@ impl Attempt {
         self.contact.iter().filter(|c| c.is_some()).count()
     }
 
+    /// Whether the fingers closed without feeling anything.
+    pub fn missed(&self) -> bool {
+        self.fingers_in_contact() == 0
+    }
+
+    /// Whether the hand holds the object, as far as the servos can tell.
+    pub fn held(&self) -> bool {
+        !self.missed() && !self.slipped
+    }
+
     /// The samples as CSV, one row per tick.
     pub fn to_csv(&self) -> String {
         let mut csv = String::from("time,");
@@ -269,9 +279,11 @@ fn smooth(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * s)
 }
 
-/// Whether the object came up with the wrist.
+/// Whether the object came up with the wrist, by at least half the lift.
+/// Not the full lift: the hand and the floating wrist give under load, so
+/// even a held 0.2 kg mug comes up only 8.5 of 10 cm, and a heavier one less.
 pub fn lifted(attempt: &Attempt, params: &PickParams) -> bool {
-    attempt.lifted > 0.7 * params.lift_height
+    attempt.lifted > 0.5 * params.lift_height
 }
 
 /// Tries the pick with a firmer grip until it no longer slips.
@@ -279,8 +291,9 @@ pub fn lifted(attempt: &Attempt, params: &PickParams) -> bool {
 /// Each attempt starts from the same situation: `reset` gives a fresh hand
 /// with the object back in place, as a person would put it back. The
 /// baseline is recalibrated for every current limit, since the empty
-/// fingers' current depends on it. Stops at the first success or once the
-/// limit would pass 1000. Decides from the servos alone ([`Attempt::slipped`]).
+/// fingers' current depends on it. Stops once the servos sense a hold, when
+/// the fingers missed the object (a firmer grip does not help then), or once
+/// the limit would pass 1000. Decides from the servos alone.
 pub fn pick_firmer_until_held<H: Hand>(
     mut reset: impl FnMut() -> H,
     params: &PickParams,
@@ -292,7 +305,7 @@ pub fn pick_firmer_until_held<H: Hand>(
     loop {
         let baseline = calibrate(&mut reset(), params.current_limit, [-0.1, 0.0, 0.0]);
         let attempt = pick(&mut reset(), &params, &baseline, force);
-        let done = !attempt.slipped || params.current_limit + step > 1000;
+        let done = attempt.held() || attempt.missed() || params.current_limit + step > 1000;
         attempts.push((params, attempt));
         if done {
             return attempts;

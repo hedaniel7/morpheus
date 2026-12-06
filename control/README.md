@@ -50,3 +50,8 @@ cargo test --release -p morpheus-simulation --test control
   model's joint friction is stronger than its return spring at the knuckle.
   The calibration therefore runs in its own simulation.
 - The wrist and object positions stand in for an arm and a camera.
+- If the hand knocks the object over, fingers pressing on it or on the table
+  still read as contact, and nothing slips. The servos alone cannot tell this
+  from a hold; the camera can. `cargo run --release --example camera_error`
+  maps where that happens: when the seen position is more than 5 mm too far
+  from the wrist.

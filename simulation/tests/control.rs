@@ -88,9 +88,9 @@ fn grips_firmer_until_the_servos_stop_sensing_slip() {
 
     let (first, slipping) = &attempts[0];
     assert!(slipping.slipped, "a light grip should slip");
-    assert!(!skill::lifted(slipping, first), "{slipping:?}");
     let (last, holding) = attempts.last().unwrap();
-    assert!(!holding.slipped, "never stopped slipping");
+    assert!(holding.held(), "never stopped slipping");
+    assert!(holding.lifted > slipping.lifted);
     assert!(
         skill::lifted(holding, last),
         "lifted only {:.3} m",

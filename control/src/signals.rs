@@ -32,8 +32,9 @@ pub const STALL_TICKS: usize = 5;
 
 /// How far a holding finger may close further before the object counts as
 /// slipping out, in position units. A held object stops the fingers; one
-/// that slides out lets them close.
-pub const SLIP_DISTANCE: u16 = 3000;
+/// that slides out lets them close. Measured on the mug: held grips close
+/// by 1200 to 4300 while lifting, slipping ones by more than 20000.
+pub const SLIP_DISTANCE: u16 = 10_000;
 
 /// Current an empty hand draws while closing, by position.
 #[derive(Debug, Clone)]
