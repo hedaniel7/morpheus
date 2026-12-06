@@ -166,11 +166,13 @@ pub fn pick(
     while log.samples.len() - closing_from < timeout && contact.iter().any(Option::is_none) {
         log.tick(hand);
         let now = log.samples.len() - 1;
-        let earlier = &log.samples[now.saturating_sub(STALL_TICKS).max(closing_from)];
+        // Standing still can only be judged once there is a full window.
+        let earlier = (now >= closing_from + STALL_TICKS).then(|| log.samples[now - STALL_TICKS]);
         let (positions, currents) = (hand.positions(), hand.currents());
         for (i, &c) in channel::FINGERS.iter().enumerate() {
-            let felt = baseline.pressing(c, positions[c], currents[c])
-                || baseline.blocked(c, positions[c], earlier.positions[c]);
+            let blocked =
+                earlier.is_some_and(|e| baseline.blocked(c, positions[c], e.positions[c]));
+            let felt = baseline.pressing(c, positions[c], currents[c]) || blocked;
             if contact[i].is_none() && felt {
                 contact[i] = Some(log.time);
             }
