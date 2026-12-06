@@ -51,6 +51,12 @@ In `scene_right.xml`:
   cable tension, about half of what the servo can pull.
 - The thumb cables start on the thumb base, so turning the thumb sideways
   does not pull on them as it does on the real hand.
+- Empty fingers do not reopen at the MCP joint after closing: `mcp_spring` has
+  `springlength="0.011376"` (longer than its ~7.7 mm open length and stretched
+  by < 1 mm at 90°), producing < 0.005 N·m of opening torque against
+  `frictionloss="0.02"` N·m. Upstream masked this with pushing tendon actuators;
+  with pull-only cables, MCP stays bent until we recalibrate `mcp_spring` and
+  joint friction against the real hand.
 
 ## Added
 

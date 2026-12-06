@@ -67,6 +67,24 @@ Open question: does what the hand learned on mugs help it with plates?
   testing the driver) and as a direct library (much faster than real time,
   for dreaming).
 - Many rollouts on the GPU with MuJoCo Warp, later.
+- **Drake as a second test world (`origin/drake-spike`):** hydroelastic contact
+  surfaces work cleanly from soft foam to stiff objects, so once the control
+  code works against MuJoCo, Drake can serve as an independent cross-simulator
+  check (needs our own tendon model).
+- **Newton + MuJoCo Warp for area-based contact:** implements Drake-style
+  pressure-field contact on SDFs with `SolverMuJoCo` and imports spatial
+  tendons, but requires Python and an NVIDIA GPU (CUDA) — parked until we need
+  hydroelastic contact beyond the cross-platform Rust v1.
+- **`mujoco_contact_surfaces` plugin for MuJoCo:**
+  [ubi-agni/mujoco_contact_surfaces](https://github.com/ubi-agni/mujoco_contact_surfaces)
+  (Bielefeld, [paper](https://arxiv.org/abs/2501.08077)) wraps Drake's
+  hydroelastic contact surfaces as a MuJoCo C++ plugin (built for MuJoCo 3.x /
+  `mujoco_ros_pkgs`). Potentially loadable through the MuJoCo C API (and thus
+  from Rust) if ported to 4.1 — worth revisiting if we ever want area-based
+  contact directly inside MuJoCo.
+- **Soft fingertips as a flex skin:** MuJoCo 4.x supports implicit deformable
+  `flexcomp` meshes; modelling compliant fingertip pads instead of making the
+  whole object deformable could give more realistic contact patches later.
 
 ## Learning
 

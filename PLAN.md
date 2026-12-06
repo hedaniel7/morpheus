@@ -5,9 +5,13 @@ describes the overall idea; this file records what we found when we looked at
 simulating the hand, what we decided, and what to do next.
 
 Status as of 2026-12-06: step 1 (except 1.6 hardware calibration), step 2,
-Milestone 1 (viewer/MP4), and Milestone 2 (floating-hand pick-and-lift) are
-done on `mujoco-rs` 3.17. Next is iterating on grasp/model issues, adding arm +
-camera, and evaluating Claude's MuJoCo 4.1 port if soft bodies are needed.
+Milestone 1 (viewer/MP4), Milestone 2 (floating-hand pick-and-lift for can and
+mug), and the move to **MuJoCo 4.1.0** (macOS + Linux via
+`hedaniel7/mujoco-rs@mujoco-4.1` and `scripts/setup-mujoco.sh`) are done.
+Drake (`origin/drake-spike`) and other area-contact options are parked in
+`IDEAS.md`. Next is `control/` v1: proprioceptive grasping of a mug with
+unknown mass and friction using only servo position and current, followed by
+the dish-rack scene and wake/dream adaptation.
 
 ## Decision: MuJoCo
 
@@ -278,37 +282,49 @@ condition the plan set for forking or updating the Rust bindings. The options:
 
 ## Next milestones (2026-12-06)
 
-The task ladder in `IDEAS.md` (mugs, cutlery, plates) uses rigid objects, so
-soft-body detection no longer gates the simulator. We stay on `mujoco-rs` 3.17,
-do not fork the bindings, and revisit Python MuJoCo 4.x or Drake only when a
-task forces it.
+Decision: **MuJoCo 4.1.0 in Rust** is the single main simulator (native cables
+and tension, fast rigid physics, one Rust workspace on Linux and macOS). A
+hydroelastic spike in Drake (`origin/drake-spike`) confirmed clean area-based
+contact surfaces (`1e5`–`1e7` Pa), but rebuilding the tendon routing in Python
+would add unnecessary complexity for v1; Drake, Newton + MuJoCo Warp, and
+`mujoco_contact_surfaces` are parked in `IDEAS.md` as future test worlds.
 
 1. **Viewer and video (done).** `cargo run --release --example grasp_view`
    opens a live MuJoCo window playing the cylinder (`--ball` for the ball)
    grasp in real time with servo telemetry printed alongside. `--record
    out.mp4` saves a 50 fps clip via `MjRenderer` + `ffmpeg`.
-2. **Floating hand pick-and-lift (done).** `scene_pick.xml` puts a
-   can-sized cylinder on a table under normal gravity and welds the hand's
+2. **Floating hand pick-and-lift on MuJoCo 4.1 (done).** `scene_pick.xml` puts
+   a can or ceramic mug on a table under normal gravity and welds the hand's
    wrist mount to a mocap handle. `cargo run --release --example pick_demo`
-   approaches, grasps, lifts 12.5 cm, carries 12 cm sideways, places upright,
-   and releases cleanly (tested in `simulation/tests/pick.rs`). Also enabled
-   torsional and rolling friction (`condim="6"`, guessed values `0.02` /
-   `0.002`) on the hand's collision geoms, which prevents objects from
-   slipping like pure point contacts.
-3. **Iterate from video, then add arm + camera.** Fix what the clips expose
-   (thumb stall, fragile ball grasp, closing speed), and bring in the PiPER arm
-   and a camera early.
-4. **Hardware calibration in parallel.** As soon as one real finger + servo is
-   runnable, log an open/close current trace to anchor the servo and spring
-   parameters.
+   approaches, grasps (with light thumb opposition), lifts 12.5 cm, carries
+   12 cm sideways, places upright, and releases cleanly (tested in
+   `simulation/tests/pick.rs`, including a 3 kg slip/drop test). Hand collision
+   geoms use `condim="6"` (`0.02` torsional, `0.002` rolling friction, on the
+   calibration list in `simulation/SERVO.md`).
+3. **Proprioceptive grasp v1 (`control/`, in progress).** Rigid objects,
+   floating wrist, object pose read once before approach as a camera stand-in.
+   `control/` depends on no physics engine — only a `Hand` trait in firmware
+   units (10 ms ticks, 0..65535 positions, raw current). Includes idle
+   calibration, contact and tension estimation from current, adaptive slip /
+   too-heavy handling on mugs of unknown mass and friction, and attempt logging
+   so wake/dream can sit directly on top in v2.
+4. **Real scanned household objects (next).** Replace primitive placeholder
+   objects with real 3D-scanned, textured MuJoCo assets (from Google Scanned
+   Objects / `mujoco_scanned_objects` and RoboCasa) — ceramic mugs, cups,
+   bottles, bowls — so visual demos and contact geometry match real everyday
+   manipulation.
+5. **Wake/dream, arm + camera, and hardware calibration (v2).** System
+   identification and simulated practice between attempts, PiPER arm + camera
+   replacing the floating wrist and oracle pose, and real-hand current traces
+   to anchor the servo, spring and friction parameters in `simulation/SERVO.md`.
 
 ## Open questions
 
-- How the control code connects to the simulation (virtual serial port, TCP,
-  or something else).
-- Which MuJoCo version to standardise on, given the gap between the Rust
-  bindings and the current release.
-- Whether to move to MuJoCo 4.x for soft bodies (step 2.4).
-- Whether softness can be detected at all for soft objects (step 2.4).
 - Why the thumb flexion channels stall short of `grasp` with an empty hand
   (step 2.2).
+- Real-hand calibration values (current scale, gearbox friction, finger joint
+  damping, contact rolling friction — see `simulation/SERVO.md`).
+- When to bridge `control/` over USB serial / TCP for the real firmware (v1
+  starts with the in-process Rust `Hand` trait).
+- Whether area-based contact (Drake, Newton + MuJoCo Warp, or a 4.1 port of
+  `mujoco_contact_surfaces`) is needed once rigid-object manipulation works.
