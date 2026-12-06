@@ -25,14 +25,24 @@ cargo test --release -p morpheus-simulation --test control
 
 ## What it senses
 
-- **Contact:** an empty finger already draws current while closing, to
-  accelerate and against springs and friction. `Baseline` records that curve
-  once in free air. Current more than 150 units above it means contact.
+- **Contact:** `Baseline` records once in free air what an empty finger does
+  while closing. Contact is either *pressing* (current more than 150 units
+  above the empty finger's at that position) or *blocked* (the finger stands
+  still well short of where it stopped in free air). The second also works
+  at low current limits, where the current cannot rise any further.
 - **Cable tension:** current times the servo's torque constant, divided by the
   spool radius. Gearbox friction can act either way once the finger stands
   still, so the result is a range: about 52 ± 9 N at the default limit of 700.
   The constants come from the datasheet and have to be calibrated on the real
   hand.
+- **Slip:** a held object stops the fingers. If a finger keeps closing while
+  the wrist lifts, the object is sliding out. `pick_firmer_until_held` then
+  tries again with a higher current limit, deciding from the servos alone:
+
+  ```sh
+  cargo run --release --example firmer_grip            # 1.8 kg, friction 0.2
+  cargo run --release --example firmer_grip -- 0.7 0.25
+  ```
 
 ## Known limits
 

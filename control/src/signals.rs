@@ -1,30 +1,54 @@
-//! Contact and cable tension from servo current.
+//! Contact and cable tension from servo position and current.
 //!
-//! An empty finger already draws current: to accelerate, against its return
-//! springs and against gearbox friction. So contact is not "current above
-//! zero" but "current above what the empty finger draws at this position".
-//! [`Baseline`] records that curve once, in free air.
+//! [`Baseline`] records once, in free air, what an empty finger does while
+//! closing. Contact then shows in two ways:
+//!
+//! - **Pressing:** the current rises above what the empty finger draws at
+//!   that position. The empty finger draws current too, to accelerate and
+//!   against springs and friction.
+//! - **Blocked:** the finger stops short of where it stopped in free air.
+//!   This also works when the current limit is so low that the current
+//!   cannot rise any further.
 
 use crate::CHANNELS;
 
-/// Position bins of the baseline. 65536 / 64 = 1024 positions per bin.
-const BINS: usize = 64;
+/// Position bins of the baseline. A free finger closes in about 40 readings,
+/// so 16 bins of 4096 positions each all get filled.
+const BINS: usize = 16;
 
 /// How far above the baseline the current must be to count as contact, in
 /// raw current units.
 pub const CONTACT_MARGIN: f64 = 150.0;
+
+/// How far short of its free-air end a finger must stop to count as
+/// blocked, in position units (65535 = fully closed).
+pub const BLOCKED_MARGIN: u16 = 2000;
+
+/// Largest movement in [`STALL_TICKS`] that still counts as standing still.
+pub const STALL_DISTANCE: u16 = 100;
+
+/// Ticks over which standing still is judged (5 × 10 ms).
+pub const STALL_TICKS: usize = 5;
+
+/// How far a holding finger may close further before the object counts as
+/// slipping out, in position units. A held object stops the fingers; one
+/// that slides out lets them close.
+pub const SLIP_DISTANCE: u16 = 3000;
 
 /// Current an empty hand draws while closing, by position.
 #[derive(Debug, Clone)]
 pub struct Baseline {
     /// Largest current seen in each position bin, per channel.
     bins: [[f64; BINS]; CHANNELS],
+    /// Where each channel stopped in free air.
+    end: [u16; CHANNELS],
 }
 
 impl Default for Baseline {
     fn default() -> Self {
         Self {
             bins: [[0.0; BINS]; CHANNELS],
+            end: [0; CHANNELS],
         }
     }
 }
@@ -35,6 +59,7 @@ impl Baseline {
         for channel in 0..CHANNELS {
             let bin = &mut self.bins[channel][bin(positions[channel])];
             *bin = bin.max(f64::from(currents[channel].unsigned_abs()));
+            self.end[channel] = self.end[channel].max(positions[channel]);
         }
     }
 
@@ -43,9 +68,19 @@ impl Baseline {
         self.bins[channel][bin(position)]
     }
 
-    /// Whether `channel` is pressing on something.
-    pub fn contact(&self, channel: usize, position: u16, current: i16) -> bool {
+    /// Whether `channel` is pressing on something: its current is well
+    /// above the empty finger's at this position.
+    pub fn pressing(&self, channel: usize, position: u16, current: i16) -> bool {
         f64::from(current.unsigned_abs()) > self.current(channel, position) + CONTACT_MARGIN
+    }
+
+    /// Whether `channel` has stopped short of its free-air end. `earlier` is
+    /// its position [`STALL_TICKS`] ago. A finger that has barely started
+    /// closing does not count.
+    pub fn blocked(&self, channel: usize, position: u16, earlier: u16) -> bool {
+        position > BLOCKED_MARGIN
+            && position < self.end[channel].saturating_sub(BLOCKED_MARGIN)
+            && position.abs_diff(earlier) < STALL_DISTANCE
     }
 }
 

@@ -29,11 +29,13 @@ fn picks_the_mug_and_senses_contact_and_grip() {
         let t = contact.unwrap_or_else(|| panic!("finger {i} felt nothing"));
         assert!(t > params.approach_time, "finger {i} at {t} s");
     }
-    // The tension the simulation knows lies within the sensed range.
+    // The tension the simulation knows lies within the sensed range. A finger
+    // that was still being pulled sits right at its lower edge, so allow 1 N
+    // for the 10 ms sampling.
     for (i, sensed) in attempt.grip_tension.into_iter().enumerate() {
         let truth = hand.sim().tension(3 + i).unwrap();
         assert!(
-            (truth - sensed).abs() <= force.uncertainty(),
+            (truth - sensed).abs() <= force.uncertainty() + 1.0,
             "finger {i}: sensed {sensed:.1} N, true {truth:.1} N"
         );
     }
@@ -58,9 +60,41 @@ fn an_empty_close_is_not_contact() {
         for position in (0..=65535u16).step_by(1024) {
             let current = other.current(c, position);
             assert!(
-                !baseline.contact(c, position, current as i16),
+                !baseline.pressing(c, position, current as i16),
                 "channel {c} at {position}: {current}"
             );
         }
     }
+}
+
+/// The servos alone tell a slipping grip from a holding one, and the camera
+/// stand-in agrees.
+#[test]
+fn grips_firmer_until_the_servos_stop_sensing_slip() {
+    let mug = PickObject::Mug {
+        mass: 0.70,
+        friction: 0.25,
+    };
+    let params = PickParams {
+        current_limit: 500,
+        ..PickParams::default()
+    };
+    let attempts = skill::pick_firmer_until_held(
+        || SimHand::new(pick_hand_with(mug)),
+        &params,
+        &ForceModel::default(),
+        150,
+    );
+
+    let (first, slipping) = &attempts[0];
+    assert!(slipping.slipped, "a light grip should slip");
+    assert!(!skill::lifted(slipping, first), "{slipping:?}");
+    let (last, holding) = attempts.last().unwrap();
+    assert!(!holding.slipped, "never stopped slipping");
+    assert!(
+        skill::lifted(holding, last),
+        "lifted only {:.3} m",
+        holding.lifted
+    );
+    assert!(last.current_limit > first.current_limit);
 }

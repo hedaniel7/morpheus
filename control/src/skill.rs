@@ -4,7 +4,7 @@
 //! reading is logged ([`Attempt`]), so that a later step can compare attempts
 //! and tune the parameters.
 
-use crate::signals::{Baseline, ForceModel};
+use crate::signals::{Baseline, ForceModel, SLIP_DISTANCE, STALL_TICKS};
 use crate::{CHANNELS, CLOSED, Hand, TICK, channel};
 
 /// The choices the skill makes. These are what a learner would tune.
@@ -66,7 +66,11 @@ pub struct Attempt {
     pub contact: [Option<f64>; 4],
     /// Estimated cable tension of each finger once the grip settled, in N.
     pub grip_tension: [f64; 4],
-    /// How far the object rose with the wrist, in m.
+    /// Whether a finger closed further while lifting and holding, sensed
+    /// through the servos: the object slid out of the grip.
+    pub slipped: bool,
+    /// How far the object rose with the wrist, in m. From the object
+    /// position (the camera stand-in), for checking the result only.
     pub lifted: f64,
 }
 
@@ -147,12 +151,17 @@ pub fn pick(
     }
     hand.set_positions(goals, params.current_limit);
     let mut contact = [None; 4];
-    let closing_from = log.time;
-    while log.time - closing_from < params.contact_timeout && contact.iter().any(Option::is_none) {
+    let closing_from = log.samples.len();
+    let timeout = secs(params.contact_timeout);
+    while log.samples.len() - closing_from < timeout && contact.iter().any(Option::is_none) {
         log.tick(hand);
+        let now = log.samples.len() - 1;
+        let earlier = &log.samples[now.saturating_sub(STALL_TICKS).max(closing_from)];
         let (positions, currents) = (hand.positions(), hand.currents());
         for (i, &c) in channel::FINGERS.iter().enumerate() {
-            if contact[i].is_none() && baseline.contact(c, positions[c], currents[c]) {
+            let felt = baseline.pressing(c, positions[c], currents[c])
+                || baseline.blocked(c, positions[c], earlier.positions[c]);
+            if contact[i].is_none() && felt {
                 contact[i] = Some(log.time);
             }
         }
@@ -163,17 +172,23 @@ pub fn pick(
     let currents = hand.currents();
     let grip_tension = channel::FINGERS.map(|c| force.tension(currents[c]));
 
-    // Lift and hold. The object should rise with the wrist.
+    // Lift and hold. A finger that keeps closing means the object slips.
+    let held = hand.positions();
     let object_before = hand.object_position();
     let up = add(grasp, [0.0, 0.0, params.lift_height]);
     log.move_wrist(hand, grasp, up, params.lift_time);
     log.wait(hand, params.hold_time);
+    let now = hand.positions();
+    let slipped = channel::FINGERS
+        .iter()
+        .any(|&c| now[c].saturating_sub(held[c]) > SLIP_DISTANCE);
     let lifted = hand.object_position()[2] - object_before[2];
 
     Attempt {
         samples: log.samples,
         contact,
         grip_tension,
+        slipped,
         lifted,
     }
 }
@@ -252,4 +267,36 @@ fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 fn smooth(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
     let s = t * t * (3.0 - 2.0 * t);
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * s)
+}
+
+/// Whether the object came up with the wrist.
+pub fn lifted(attempt: &Attempt, params: &PickParams) -> bool {
+    attempt.lifted > 0.7 * params.lift_height
+}
+
+/// Tries the pick with a firmer grip until it no longer slips.
+///
+/// Each attempt starts from the same situation: `reset` gives a fresh hand
+/// with the object back in place, as a person would put it back. The
+/// baseline is recalibrated for every current limit, since the empty
+/// fingers' current depends on it. Stops at the first success or once the
+/// limit would pass 1000. Decides from the servos alone ([`Attempt::slipped`]).
+pub fn pick_firmer_until_held<H: Hand>(
+    mut reset: impl FnMut() -> H,
+    params: &PickParams,
+    force: &ForceModel,
+    step: u16,
+) -> Vec<(PickParams, Attempt)> {
+    let mut attempts = Vec::new();
+    let mut params = *params;
+    loop {
+        let baseline = calibrate(&mut reset(), params.current_limit, [-0.1, 0.0, 0.0]);
+        let attempt = pick(&mut reset(), &params, &baseline, force);
+        let done = !attempt.slipped || params.current_limit + step > 1000;
+        attempts.push((params, attempt));
+        if done {
+            return attempts;
+        }
+        params.current_limit += step;
+    }
 }
