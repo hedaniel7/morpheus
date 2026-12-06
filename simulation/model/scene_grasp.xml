@@ -1,0 +1,28 @@
+<mujoco model="tetheria_aero_hand_open_right_grasp">
+    <include file="right_hand.xml"/>
+
+    <!-- Gravity points straight into the palm, as if the hand were held palm
+         up. The palm is tilted 20 degrees in the model's frame, so with
+         gravity along -z the object would slide off toward the fingertips. -->
+    <option gravity="-3.355 0 -9.219"/>
+
+    <statistic center="0.1 0 -0.03" extent="0.2" meansize="0.01"/>
+
+    <visual>
+        <headlight diffuse=".8 .8 .8" ambient=".2 .2 .2" specular="1 1 1"/>
+        <global azimuth="120" elevation="-20"/>
+    </visual>
+
+    <worldbody>
+        <camera name="side" pos="-0.183 0.396 0.296" xyaxes="-0.783 -0.622 -0.000 0.332 -0.419 0.845"/>
+
+        <!-- The object to grasp. Tests change its size, mass and contact
+             stiffness through the model, so these are only the defaults. -->
+        <body name="object" pos="0.1 0.01 0">
+            <freejoint name="object"/>
+            <geom name="object" type="sphere" size="0.025" mass="0.05"
+                  friction="1 0.005 0.0001" rgba="0.9 0.5 0.1 1"/>
+        </body>
+    </worldbody>
+
+</mujoco>

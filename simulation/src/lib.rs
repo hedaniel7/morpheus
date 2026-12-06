@@ -5,6 +5,10 @@
 //! thumb abduction servo, which turns its joint directly. The cables can only
 //! pull: when a spool lets out cable faster than the finger's springs take it
 //! up, the cable goes slack.
+//!
+//! [`scene`] puts an object in the hand's palm.
+
+pub mod scene;
 
 use std::path::Path;
 
@@ -122,8 +126,16 @@ impl Hand {
     /// # Panics
     /// Panics if the model cannot be loaded or lacks the expected names.
     pub fn load(path: impl AsRef<Path>) -> Self {
-        let model = Box::new(MjModel::from_xml(path).expect("could not load the model"));
-        let mut data = MjData::new(model);
+        Self::from_model(MjModel::from_xml(path).expect("could not load the model"))
+    }
+
+    /// Builds the hand from a compiled model, for example a scene that adds
+    /// an object and has been adjusted after loading.
+    ///
+    /// # Panics
+    /// Panics if the model lacks the expected names.
+    pub fn from_model(model: MjModel) -> Self {
+        let mut data = MjData::new(Box::new(model));
         data.forward();
 
         let links = RIGHT_HAND.map(|channel| {

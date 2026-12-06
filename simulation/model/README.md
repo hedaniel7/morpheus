@@ -43,3 +43,9 @@ In `scene_right.xml`:
   cable tension, about half of what the servo can pull.
 - The thumb cables start on the thumb base, so turning the thumb sideways
   does not pull on them as it does on the real hand.
+
+## Added
+
+- `scene_grasp.xml`: the grasp test scene. Gravity points into the palm, and
+  a free object rests on it. `simulation/src/scene.rs` sets the object's
+  shape, size, place and contact stiffness. See PLAN.md, step 2.

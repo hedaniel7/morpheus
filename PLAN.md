@@ -4,7 +4,10 @@ This is the working plan for the simulation side of Morpheus. The README
 describes the overall idea; this file records what we found when we looked at
 simulating the hand, what we decided, and what to do next.
 
-Status as of 2026-12-05: step 1 is done except for the open points in 1.6. Next is step 2.
+Status as of 2026-12-06: step 1 is done except for the open points in 1.6.
+Step 2 is done for rigid and stiff objects on MuJoCo 3.17. The readings do not
+tell those apart once the object's size is unknown, and soft objects cannot be
+simulated on 3.17. Whether to move to MuJoCo 4.x is the open decision, see 2.4.
 
 ## Decision: MuJoCo
 
@@ -106,7 +109,9 @@ forces. The simulation stays in Rust.
 - The right-hand model is copied into `simulation/model/`, so we edit it in
   place instead of overlaying upstream.
 - Not covered: soft bodies. That is where 3.17 and 4.1 differ, and it matters
-  for step 2.
+  for step 2. Step 2 tried them on 3.17, see 2.3.
+- The same feature also works on Linux (x86-64). The workspace uses the 2024
+  edition, so it needs Rust 1.85 or newer.
 
 ### 1.3 and 1.4 The servo model as a standalone Rust crate
 
@@ -156,8 +161,8 @@ Partly done, in `simulation/tests/hand.rs`.
   the spool's momentum loads the cable with up to 570 N for a few
   milliseconds. The real cable is rated for 680 N. Whether the real hand sees
   such peaks is unknown.
-- Not done: fingertip force (about 12 N on the real hand). It needs an object
-  to press on and moves to step 2.
+- Fingertip force (about 12 N on the real hand) is checked in step 2, see
+  2.2.
 - Not done: the comparison with the upstream actuators. They command tendon
   length directly, so there is no current to compare.
 
@@ -168,10 +173,108 @@ empty-hand baseline can only be confirmed with measured current traces. So
 can the finger joint damping and the closing time (see 1.6). The full list is
 the table of unknowns in `simulation/SERVO.md`.
 
+## Step 2: grasp test scene
+
+### 2.1 The scene
+
+`simulation/model/scene_grasp.xml` adds an object to the hand, and
+`simulation/src/scene.rs` sets the object's shape, size, place on the palm
+and stiffness before the model is compiled. Tests are in
+`simulation/tests/grasp.rs`. `cargo run --release --example grasp_check`
+prints the numbers below in about ten seconds.
+
+- Gravity points into the palm, as if the hand were held palm up. The palm is
+  tilted 20° in the model's frame, and with gravity along −z the object slid
+  off toward the fingertips.
+- The object is a rigid body. Its stiffness comes from MuJoCo's soft contacts,
+  set by the contact time constant (`solref`). It behaves like a rigid core
+  under a skin that gives by a few millimetres.
+- **Power grasp:** a cylinder of 20 mm radius across the palm. The thumb turns
+  across the palm, then the four fingers wrap the cylinder against the palm.
+  This grasp is robust: of 15 sizes and places (16 to 24 mm radius, 10 to
+  20 mm along the palm) it dropped only the 16 mm cylinder at 10 mm, and the
+  22 mm one at 10 mm when its contacts were soft. The thumb does not touch the
+  cylinder.
+- **Opposed grasp:** a ball of 30 mm radius. The thumb turns across, then
+  flexes while the fingers close, and holds the ball against the middle,
+  ring and little fingers. The index finger mostly misses the ball. This
+  grasp is fragile: the ball shifts by 9 to 14 mm, and with softer contacts
+  the index and little fingers slide off.
+- Balls in a power grasp are pushed out of the hand, and so are balls when
+  the thumb pulls both of its cables.
+
+### 2.2 Results
+
+All at the default current limit of 700, unless stated otherwise.
+
+- **Current shows contact, not stiffness.** A finger stopped by an object
+  reads exactly the current limit, whatever the object. An empty finger
+  closes fully and reads about 200. So the current reading tells a full hand
+  from an empty one. That holds only for the fingers: the two thumb flexion
+  channels never reach their `grasp` positions, and read 555 and 633 even with
+  nothing in the hand.
+- **Stiffness range.** A contact time of 0.004 s (the shortest the 1 ms step
+  allows) gives about 30 to 50 kN/m per fingertip contact, and the fingertip
+  presses in by about 0.2 mm. 0.01 s gives about 10 kN/m and 0.8 mm, 0.02 s
+  about 4 kN/m and 3 mm. From 0.05 s on, the fingers push through the object
+  and close fully. Objects that give by more than a few millimetres cannot be
+  represented this way.
+- **Squeeze.** Grasping at limit 300 and raising the limit to 700 closes the
+  fingers further. On the 20 mm cylinder they close by 600 to 640 counts
+  when it is rigid, 660 to 720 at about 10 kN/m, and 730 to 750 at about
+  4 kN/m. Even on the rigid cylinder that is about 9 mm of cable: the finger
+  itself curls further when the tension rises, because one cable works
+  against the springs of three joints.
+- **Size matters as much as stiffness.** The same squeeze on rigid cylinders
+  of 16 to 24 mm radius gives 800 to 500 counts. A small rigid cylinder takes
+  more squeeze than a 4 kN/m one of 20 mm. Without knowing the size, the
+  squeeze cannot tell rigid from stiff. The position where the fingers stop
+  depends on size, so it might supply it; we have not tried that.
+- **Contact transient.** We also measured how far a finger travels between
+  first contact and stall, sampled every 10 ms as the firmware does. It
+  varied from 21 to 192 counts across sizes for rigid objects alone, more than
+  the effect of stiffness, so it is not kept.
+- **Fingertip force.** At limit 700 each finger presses on the rigid cylinder
+  with 6 to 10 N, at limit 1000 with 12 to 17 N. The real hand is quoted at
+  about 12 N. This depends on the guessed scale of the current reading
+  (`simulation/SERVO.md`).
+
+### 2.3 Soft bodies on MuJoCo 3.17
+
+MuJoCo 3.17 has deformable ("flex") bodies, so we tried a soft ball of 60 mm
+before deciding about 4.x.
+
+- 3.17 refuses flex elasticity with the implicit integrators the hand uses.
+  It needs the Euler integrator. The hand on its own runs stable under Euler.
+- With 1 ms steps and 5 × 5 × 5 vertices, only a Young's modulus of 3 kPa was
+  stable. That ball is too soft to hold: the fingers closed through it. At
+  10 kPa the simulation needed 0.25 ms steps. At 30 kPa it diverged even
+  then. Finer meshes diverged sooner.
+- Soft foams are, as far as we know, at least tens of kPa. So 3.17 cannot
+  simulate the soft objects step 2 is about.
+
+### 2.4 What this means
+
+On 3.17 the readings do not separate rigid from stiff objects of unknown size.
+That is mostly the hand, not MuJoCo: the finger's own give is larger than what
+an object that gives by a few millimetres adds. Soft objects, which give by
+centimetres, should change the readings far more, but they need MuJoCo 4.x.
+
+So step 2 has not shown that MuJoCo cannot produce a usable softness signal.
+It has shown that answering the question needs soft bodies, which is the
+condition the plan set for forking or updating the Rust bindings. The options:
+
+- Fork `mujoco-rs` or ask upstream about 4.x, and repeat 2.2 with soft balls.
+- Stay on 3.17 and first test whether the stop position gives the object's
+  size, which would make the squeeze usable for stiff objects.
+
 ## Open questions
 
 - How the control code connects to the simulation (virtual serial port, TCP,
   or something else).
 - Which MuJoCo version to standardise on, given the gap between the Rust
   bindings and the current release.
-- Whether softness can be detected from tendon force at all (step 2).
+- Whether to move to MuJoCo 4.x for soft bodies (step 2.4).
+- Whether softness can be detected at all for soft objects (step 2.4).
+- Why the thumb flexion channels stall short of `grasp` with an empty hand
+  (step 2.2).
