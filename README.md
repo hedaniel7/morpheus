@@ -72,8 +72,9 @@ Rough sketch of the architecture:
 ```
 simulation/ (code related to the simulation)
 firmware/   (ported firmware for the aero hand open, written in Rust with embassy)
-control/    (code for the control layer, written in Rust and runs on the host, 
-            communicates with the aero hand open over USB)
+control/    (host-side control and estimation layer in Rust — grasping skills,
+            force/contact estimation and decision logic, not only classical
+            control theory; talks to the simulation or the hand over USB)
 ```
 
 The idea is that the control code speaks the protocol of the firmware, and the
@@ -83,20 +84,22 @@ simulation, and the same code can be used for both.
 
 ## Simulation
 
-The simulation will most likely use [MuJoCo](https://mujoco.org/). There is
-already [a MuJoCo model of the hand][aero-open-sim], including its tendons.
+The simulation uses [MuJoCo](https://mujoco.org/) 4.1 with [the official MuJoCo
+model of the hand][aero-open-sim], including its tendons.
 
 The simulation should model servo current under load faithfully. The grasping
 algorithms use current as feedback, so they only carry over from the
 simulation to the real hand if the simulated current behaves like the real one.
 
-Open question: how the control code connects to the simulation (for example a
-virtual serial port, or TCP).
+For v1, `control/` talks to the simulation directly through a Rust `Hand` trait
+with the firmware's units and semantics; a virtual serial port or TCP link will
+bridge to the real firmware later.
 
 To build it, MuJoCo 4.1.0 has to be set up once per checkout:
 
 ```sh
-scripts/setup-mujoco.sh   # then: cargo test, cargo run --example pick_demo
+scripts/setup-mujoco.sh    # then: cargo test, cargo run --example pick_demo
+scripts/setup-objects.sh   # optional real 3D-scanned objects: cargo run --release --example kitchen_demo -- --object mug
 ```
 
 On Linux the script downloads the official release. On macOS it uses the

@@ -6,8 +6,10 @@
 //! pull: when a spool lets out cable faster than the finger's springs take it
 //! up, the cable goes slack.
 //!
-//! [`scene`] puts an object in the hand's palm.
+//! [`scene`] puts primitive objects in the palm or on a table; [`objects`]
+//! loads real 3D-scanned household objects onto a kitchen counter.
 
+pub mod objects;
 pub mod scene;
 
 use std::path::Path;

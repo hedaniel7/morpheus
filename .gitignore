@@ -1,3 +1,4 @@
 /target
 /MUJOCO_LOG.TXT
 /.mujoco
+/.objects

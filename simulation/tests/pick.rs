@@ -1,19 +1,30 @@
 //! Integration tests for the floating-hand pick-and-lift scene (Milestone 2).
 
-use morpheus_simulation::scene::{PICK_DURATION, PickObject, PickSequence, pick_hand_with};
+use morpheus_simulation::scene::{
+    PICK_DURATION, PickObject, PickSequence, pick_hand_at, pick_hand_with,
+};
 
 struct PickOutcome {
     start: [f64; 3],
     lifted: [f64; 3],
     carried: [f64; 3],
     placed: [f64; 3],
+    placed_tilt_deg: f64,
     contacts: Vec<String>,
     carry_pos: [i32; 4],
     carry_cur: [i16; 4],
 }
 
 fn run_pick(object: PickObject, limit: u16) -> PickOutcome {
-    let mut hand = pick_hand_with(object);
+    run_pick_at(object, [0.0, 0.0], limit)
+}
+
+fn run_pick_at(object: PickObject, offset_xy: [f64; 2], limit: u16) -> PickOutcome {
+    let mut hand = if offset_xy == [0.0, 0.0] {
+        pick_hand_with(object)
+    } else {
+        pick_hand_at(object, offset_xy)
+    };
     let sequence = PickSequence::from_hand(&hand);
     let dt = hand.timestep();
     let start = hand.object_position().unwrap();
@@ -39,6 +50,7 @@ fn run_pick(object: PickObject, limit: u16) -> PickOutcome {
         lifted,
         carried,
         placed: hand.object_position().unwrap(),
+        placed_tilt_deg: hand.object_tilt_deg().unwrap(),
         contacts: hand.object_contacts().into_iter().map(|c| c.body).collect(),
         carry_pos,
         carry_cur,
@@ -131,5 +143,53 @@ fn too_heavy_mug_slips_out_and_shows_up_in_servo_readings() {
         out.carry_cur.iter().all(|&c| c.abs() < 250),
         "currents: {:?}",
         out.carry_cur
+    );
+}
+
+#[test]
+fn mug_pick_tolerates_small_pose_offset_and_stays_upright() {
+    let out = run_pick_at(PickObject::mug(), [0.006, 0.005], 700);
+    assert!(
+        out.lifted[2] - out.start[2] > 0.10,
+        "offset mug did not lift: lifted={:?}",
+        out.lifted
+    );
+    assert!(
+        out.placed_tilt_deg < 10.0,
+        "offset mug tipped on place: tilt={:.1} deg placed={:?}",
+        out.placed_tilt_deg,
+        out.placed
+    );
+}
+
+#[test]
+fn heavy_slippery_mug_slips_at_low_current_but_lifts_at_high_current() {
+    // At limit 500 an empty finger can still close fully (unlike 350, which
+    // stalls against the model's own spring/damping), so slipping shows up
+    // clearly in the servo positions.
+    let mug = PickObject::Mug {
+        mass: 1.8,
+        friction: 0.20,
+    };
+    let gentle = run_pick(mug, 500);
+    let firm = run_pick(mug, 900);
+
+    // At limit 500 the heavy, slippery mug slips in the fingers (at least one
+    // finger closes far past the ~1200 hold position) and fails to stand upright.
+    assert!(
+        gentle.carry_pos.iter().any(|&p| p < 600) && gentle.placed_tilt_deg > 30.0,
+        "expected gentle grip to slip observably: pos={:?} tilt={:.1} deg",
+        gentle.carry_pos,
+        gentle.placed_tilt_deg
+    );
+    // Raising the current limit to 900 holds all fingers steady and places upright.
+    assert!(
+        firm.carried[2] - firm.start[2] > 0.09
+            && firm.carry_pos.iter().all(|&p| p > 1000)
+            && firm.placed_tilt_deg < 10.0,
+        "expected firm grip to lift cleanly: carried={:?} pos={:?} tilt={:.1} deg",
+        firm.carried,
+        firm.carry_pos,
+        firm.placed_tilt_deg
     );
 }

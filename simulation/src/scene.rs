@@ -282,8 +282,14 @@ pub fn pick_hand() -> Hand {
 }
 
 /// Builds the free-floating hand in `scene_pick.xml` with the chosen table
-/// object.
+/// object at its default position.
 pub fn pick_hand_with(object: PickObject) -> Hand {
+    pick_hand_at(object, [0.0, 0.0])
+}
+
+/// Builds the free-floating hand in `scene_pick.xml` with the chosen table
+/// object shifted by `offset_xy` in m (useful to test tolerance to pose noise).
+pub fn pick_hand_at(object: PickObject, offset_xy: [f64; 2]) -> Hand {
     let mut spec = MjSpec::from_xml(PICK_SCENE).expect("could not load the pick scene");
     let target = spec
         .body("wrist_target")
@@ -297,11 +303,14 @@ pub fn pick_hand_with(object: PickObject) -> Hand {
     *mount.pos_mut() = start_pos;
     *mount.quat_mut() = start_quat;
 
+    let body = spec.body_mut("object").expect("the scene has no object");
+    body.pos_mut()[0] += offset_xy[0];
+    body.pos_mut()[1] += offset_xy[1];
+
     if let PickObject::Mug { mass, friction } = object {
         const R: f64 = 0.024;
         const HALF_H: f64 = 0.054;
         const COLOR: [f32; 4] = [0.18, 0.56, 0.62, 1.0];
-        let body = spec.body_mut("object").expect("the scene has no object");
         body.pos_mut()[2] = HALF_H;
         // Add a simple C-shaped side handle on the (-x, +y) side, clear of both
         // the wrist mount and the wrapping fingertips.
@@ -439,6 +448,15 @@ impl Hand {
         let data = self.data();
         let body = data.model().name_to_id(MjtObjBase::mjOBJ_BODY, "object")?;
         Some(data.xpos()[body])
+    }
+
+    /// Angle between the object's local +z axis and world +z, in degrees.
+    /// `0` means upright, `90` means lying on its side.
+    pub fn object_tilt_deg(&self) -> Option<f64> {
+        let data = self.data();
+        let body = data.model().name_to_id(MjtObjBase::mjOBJ_BODY, "object")?;
+        let r22 = data.xmat()[body][8].clamp(-1.0, 1.0);
+        Some(r22.acos().to_degrees())
     }
 
     /// What touches the object, one entry per body of the hand. Empty if
