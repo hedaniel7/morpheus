@@ -346,6 +346,9 @@ impl PickSequence {
     const CARRY: [f64; 3] = [0.045, 0.070, 0.200];
     const PLACE: [f64; 3] = [0.045, 0.070, 0.068];
     const RETRACT: [f64; 3] = [0.045, 0.070, 0.240];
+    /// Light thumb CMC flexion (~28% of travel) to keep narrow cylinders from
+    /// creeping toward the wrist without crossing into the empty fingers' path.
+    const THUMB_OPPOSE: i32 = 2900;
 
     /// Captures the wrist's starting pose from `hand`.
     pub fn from_hand(hand: &Hand) -> Self {
@@ -382,10 +385,20 @@ impl PickSequence {
         if step == 0 {
             hand.command(0, closing(0, current_limit));
         } else if step == (0.8 / dt).round() as usize {
+            hand.command(
+                1,
+                Command::Position {
+                    goal: Self::THUMB_OPPOSE,
+                    speed: 0,
+                    acceleration: 0,
+                    current_limit,
+                },
+            );
             for c in 3..7 {
                 hand.command(c, closing(c, current_limit));
             }
         } else if step == (5.0 / dt).round() as usize {
+            hand.command(1, opening(1, current_limit));
             for c in 3..7 {
                 hand.command(c, opening(c, current_limit));
             }
