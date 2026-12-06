@@ -18,6 +18,12 @@ use crate::{Hand, RIGHT_HAND};
 /// Path of the grasp scene.
 pub const GRASP_SCENE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/model/scene_grasp.xml");
 
+/// Path of the table pick-and-lift scene (normal gravity, free-floating hand).
+pub const PICK_SCENE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/model/scene_pick.xml");
+
+/// Length of the scripted pick-and-lift sequence, in s.
+pub const PICK_DURATION: f64 = 6.8;
+
 /// Unit normal of the palm, pointing out of it, in the model's frame.
 pub const PALM_NORMAL: [f64; 3] = [0.341_934, 0.0, 0.939_724];
 
@@ -218,6 +224,112 @@ pub fn closing(channel: usize, current_limit: u16) -> Command {
         speed: 0,
         acceleration: 0,
         current_limit,
+    }
+}
+
+/// Position command to a channel's `extend` endpoint.
+pub fn opening(channel: usize, current_limit: u16) -> Command {
+    Command::Position {
+        goal: RIGHT_HAND[channel].extend,
+        speed: 0,
+        acceleration: 0,
+        current_limit,
+    }
+}
+
+/// Builds the free-floating hand in `scene_pick.xml` welded to its mocap
+/// wrist handle, with normal gravity and a cylinder resting on a table.
+///
+/// The hand starts at `wrist_target`'s pose from `scene_pick.xml`.
+pub fn pick_hand() -> Hand {
+    let mut spec = MjSpec::from_xml(PICK_SCENE).expect("could not load the pick scene");
+    let target = spec
+        .body("wrist_target")
+        .expect("the scene has no wrist_target");
+    let start_pos = *target.pos();
+    let start_quat = *target.quat();
+    let mount = spec
+        .body_mut("tetheria_mount")
+        .expect("the scene has no tetheria_mount");
+    mount.add_free_joint();
+    *mount.pos_mut() = start_pos;
+    *mount.quat_mut() = start_quat;
+    Hand::from_model(spec.compile().expect("could not compile the pick scene"))
+}
+
+/// Scripted approach, grasp, lift, carry, place and release for [`pick_hand`].
+#[derive(Debug, Clone, Copy)]
+pub struct PickSequence {
+    start: [f64; 3],
+    quat: [f64; 4],
+}
+
+impl PickSequence {
+    const GRASP: [f64; 3] = [0.045, -0.050, 0.072];
+    const LIFT: [f64; 3] = [0.045, -0.050, 0.200];
+    const CARRY: [f64; 3] = [0.045, 0.070, 0.200];
+    const PLACE: [f64; 3] = [0.045, 0.070, 0.072];
+    const RETRACT: [f64; 3] = [0.045, 0.070, 0.240];
+
+    /// Captures the wrist's starting pose from `hand`.
+    pub fn from_hand(hand: &Hand) -> Self {
+        Self {
+            start: hand.data().mocap_pos()[0],
+            quat: hand.data().mocap_quat()[0],
+        }
+    }
+
+    /// Wrist target position at time `t`, in s.
+    pub fn wrist_pos(&self, t: f64) -> [f64; 3] {
+        if t < 0.8 {
+            smooth_lerp(self.start, Self::GRASP, t / 0.8)
+        } else if t < 2.0 {
+            Self::GRASP
+        } else if t < 3.0 {
+            smooth_lerp(Self::GRASP, Self::LIFT, (t - 2.0) / 1.0)
+        } else if t < 4.0 {
+            smooth_lerp(Self::LIFT, Self::CARRY, (t - 3.0) / 1.0)
+        } else if t < 5.0 {
+            smooth_lerp(Self::CARRY, Self::PLACE, (t - 4.0) / 1.0)
+        } else if t < 5.9 {
+            Self::PLACE
+        } else {
+            smooth_lerp(Self::PLACE, Self::RETRACT, (t - 5.9) / 0.8)
+        }
+    }
+
+    /// Drives the wrist and servos for `step` and advances `hand` by one step.
+    pub fn step(&self, hand: &mut Hand, step: usize, current_limit: u16) {
+        let dt = hand.timestep();
+        hand.set_wrist(self.wrist_pos(step as f64 * dt), self.quat);
+
+        if step == 0 {
+            hand.command(0, closing(0, current_limit));
+        } else if step == (0.8 / dt).round() as usize {
+            for c in 3..7 {
+                hand.command(c, closing(c, current_limit));
+            }
+        } else if step == (5.0 / dt).round() as usize {
+            hand.command(0, opening(0, current_limit));
+            for c in 3..7 {
+                hand.command(c, opening(c, current_limit));
+            }
+        }
+        hand.step();
+    }
+}
+
+fn smooth_lerp(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
+    let t = t.clamp(0.0, 1.0);
+    let s = t * t * (3.0 - 2.0 * t);
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * s)
+}
+
+impl Hand {
+    /// Moves the mocap wrist handle in `scene_pick.xml`.
+    pub fn set_wrist(&mut self, pos: [f64; 3], quat: [f64; 4]) {
+        self.data.mocap_pos_mut()[0] = pos;
+        self.data.mocap_quat_mut()[0] = quat;
     }
 }
 

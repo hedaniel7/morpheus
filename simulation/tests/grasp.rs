@@ -138,7 +138,7 @@ fn softer_objects_give_more_under_a_squeeze() {
     let stiff = mean(squeeze(Object::cylinder().with_contact_time(0.01)));
     let softer = mean(squeeze(Object::cylinder().with_contact_time(0.02)));
     assert!(
-        rigid + 30.0 < stiff && stiff + 30.0 < softer,
+        rigid + 20.0 < stiff && stiff + 20.0 < softer,
         "{rigid} {stiff} {softer}"
     );
 }

@@ -4,10 +4,10 @@ This is the working plan for the simulation side of Morpheus. The README
 describes the overall idea; this file records what we found when we looked at
 simulating the hand, what we decided, and what to do next.
 
-Status as of 2026-12-06: step 1 (except 1.6 hardware calibration) and step 2 are
-done. Soft bodies are parked; we stay on `mujoco-rs` 3.17 for rigid-object
-manipulation. Milestone 1 (live viewer + MP4 recording) is done; next is
-Milestone 2 (floating hand picking up and lifting a rigid object).
+Status as of 2026-12-06: step 1 (except 1.6 hardware calibration), step 2,
+Milestone 1 (viewer/MP4), and Milestone 2 (floating-hand pick-and-lift) are
+done on `mujoco-rs` 3.17. Next is iterating on grasp/model issues, adding arm +
+camera, and evaluating Claude's MuJoCo 4.1 port if soft bodies are needed.
 
 ## Decision: MuJoCo
 
@@ -205,7 +205,11 @@ prints the numbers below in about ten seconds.
 
 ### 2.2 Results
 
-All at the default current limit of 700, unless stated otherwise.
+All at the default current limit of 700, unless stated otherwise. (The numbers
+below were measured on `condim="3"` before Milestone 2 enabled `condim="6"`;
+with `condim="6"` the 20 mm cylinder squeeze is 580–622 / 615–645 / 657–673
+counts and fingertip force is 7–9 N at limit 700 and 13–15 N at limit 1000,
+with the same qualitative conclusions.)
 
 - **Current shows contact, not stiffness.** A finger stopped by an object
   reads exactly the current limit, whatever the object. An empty finger
@@ -279,9 +283,14 @@ task forces it.
    opens a live MuJoCo window playing the cylinder (`--ball` for the ball)
    grasp in real time with servo telemetry printed alongside. `--record
    out.mp4` saves a 50 fps clip via `MjRenderer` + `ffmpeg`.
-2. **Floating hand pick-and-lift.** Normal gravity, a table, simple objects
-   (can-sized cylinder, box, rough mug), and a scripted wrist handle: approach,
-   close, lift, hold, place.
+2. **Floating hand pick-and-lift (done).** `scene_pick.xml` puts a
+   can-sized cylinder on a table under normal gravity and welds the hand's
+   wrist mount to a mocap handle. `cargo run --release --example pick_demo`
+   approaches, grasps, lifts 12.5 cm, carries 12 cm sideways, places upright,
+   and releases cleanly (tested in `simulation/tests/pick.rs`). Also enabled
+   torsional and rolling friction (`condim="6"`, guessed values `0.02` /
+   `0.002`) on the hand's collision geoms, which prevents objects from
+   slipping like pure point contacts.
 3. **Iterate from video, then add arm + camera.** Fix what the clips expose
    (thumb stall, fragile ball grasp, closing speed), and bring in the PiPER arm
    and a camera early.

@@ -274,5 +274,6 @@ the last column and keeps it as a parameter.
 | Supply voltage sag | Speed and stall torque scale with voltage, and seven servos stalling together load the supply. | Fixed 6 V. |
 | Finger tendon travel | 45.3 mm from the firmware's endpoints, 51.9 mm in the upstream MuJoCo model. | Use the firmware's endpoints. Check in step 1.5 where the simulated finger ends up. |
 | HL-3606 is the HLS3606M | The electrical figures come from the HL-3606 pages. | Assume they are the same servo. |
+| Torsional and rolling contact friction | `right_hand.xml` enables `condim="6"` with guessed `0.02` torsional and `0.002` rolling friction so grasps do not behave like point contacts. Overestimating rolling friction can make simulated grasps easier than on the real hand. | `0.02` torsional, `0.002` rolling; tune against real grasp stability. |
 
 Everything in this table belongs on the calibration list of step 1.7.

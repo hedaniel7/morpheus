@@ -28,6 +28,14 @@ In `right_hand.xml`:
 - **Joint limits:** stiffer (`solreflimit="0.004 1"`). With the upstream
   limits a finger's first joint was pulled 0.03 rad past its end stop, where
   the cable's routing around the joint jumps by 8 mm.
+- **Contact friction:** changed the hand's default collision geoms to
+  `condim="6" friction="0.8 0.02 0.002"`. Upstream left `condim` at the
+  default `3` (sliding friction only, no torsional or rolling friction), and
+  its `tip` and `thumb_tip` defaults were unused. Because MuJoCo takes the
+  higher friction of the two contacting geoms (and our test objects already
+  had sliding friction `1.0`), the main effect on grasps is enabling torsional
+  and rolling friction via `condim="6"`. The `0.02` / `0.002` values are
+  guesses and belong on the calibration list (`simulation/SERVO.md`).
 
 In `scene_right.xml`:
 
@@ -49,3 +57,6 @@ In `scene_right.xml`:
 - `scene_grasp.xml`: the grasp test scene. Gravity points into the palm, and
   a free object rests on it. `simulation/src/scene.rs` sets the object's
   shape, size, place and contact stiffness. See PLAN.md, step 2.
+- `scene_pick.xml`: table pick-and-lift scene with normal gravity, a table at
+  `z = 0`, a can-sized upright cylinder, and a mocap handle welded to the
+  wrist mount. See PLAN.md, Milestone 2.

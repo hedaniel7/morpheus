@@ -1,0 +1,42 @@
+<mujoco model="tetheria_aero_hand_open_right_pick">
+    <include file="right_hand.xml"/>
+
+    <statistic center="0.15 0.05 0.10" extent="0.4" meansize="0.01"/>
+
+    <visual>
+        <headlight diffuse=".8 .8 .8" ambient=".25 .25 .25" specular="1 1 1"/>
+        <global azimuth="-135" elevation="-22" offwidth="1280" offheight="720"/>
+    </visual>
+
+    <asset>
+        <texture type="skybox" builtin="gradient" rgb1="0.3 0.45 0.6" rgb2="0.08 0.1 0.14" width="512" height="512"/>
+        <texture type="2d" name="table_tex" builtin="checker" mark="edge"
+                 rgb1="0.36 0.34 0.31" rgb2="0.42 0.40 0.37" markrgb="0.55 0.53 0.50"
+                 width="300" height="300"/>
+        <material name="table_mat" texture="table_tex" texuniform="true" texrepeat="6 6" reflectance="0.08"/>
+    </asset>
+
+    <worldbody>
+        <camera name="pick" pos="0.46 0.36 0.26" xyaxes="-0.685 0.729 0.000 -0.229 -0.215 0.949"/>
+
+        <!-- Table surface at z = 0 -->
+        <geom name="table" type="box" pos="0.15 0.05 -0.02" size="0.35 0.35 0.02"
+              material="table_mat" condim="6" friction="0.8 0.02 0.002"/>
+
+        <!-- Mocap handle welded to the hand's wrist mount -->
+        <body name="wrist_target" mocap="true" pos="-0.05 -0.05 0.072"
+              quat="0.696364 -0.696364 -0.122788 0.122788"/>
+
+        <!-- Can-sized upright cylinder resting on the table (z = 0) -->
+        <body name="object" pos="0.15 0.0 0.055">
+            <freejoint name="object"/>
+            <geom name="object" type="cylinder" size="0.022 0.055" mass="0.10"
+                  condim="6" friction="0.9 0.02 0.002" rgba="0.88 0.38 0.12 1"/>
+        </body>
+    </worldbody>
+
+    <equality>
+        <weld name="wrist_weld" body1="wrist_target" body2="tetheria_mount"
+              relpose="0 0 0 1 0 0 0" solref="0.015 1" solimp="0.9 0.95 0.001"/>
+    </equality>
+</mujoco>
