@@ -20,6 +20,9 @@ pub struct PickParams {
     pub thumb_tip: u16,
     /// How long after the fingers the thumb starts flexing, in s.
     pub thumb_delay: f64,
+    /// Turn the thumb across the palm already while approaching, instead of
+    /// at the object. Large objects need it, or the thumb swings into them.
+    pub thumb_across_early: bool,
     /// Time to move the wrist to the grasp position, in s.
     pub approach_time: f64,
     /// Longest wait for contact after the fingers start closing, in s.
@@ -44,6 +47,7 @@ impl Default for PickParams {
             thumb_flexion: CLOSED,
             thumb_tip: 0,
             thumb_delay: 0.3,
+            thumb_across_early: false,
             approach_time: 0.8,
             contact_timeout: 1.5,
             settle_time: 0.3,
@@ -155,7 +159,12 @@ pub fn pick<H: Hand>(
 ) -> Attempt {
     let mut log = Log::default();
 
-    // Approach with the hand open.
+    // Approach with the hand open, the thumb turned across if asked.
+    if params.thumb_across_early {
+        let mut goals = [0; CHANNELS];
+        goals[channel::THUMB_ABDUCTION] = CLOSED;
+        hand.set_positions(goals, params.current_limit);
+    }
     let start = hand.wrist_position();
     let grasp = add(hand.object_position(), params.grasp_offset);
     log.move_wrist(hand, start, grasp, params.approach_time);
