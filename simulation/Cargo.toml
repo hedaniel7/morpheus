@@ -11,4 +11,4 @@ morpheus-servo = { path = "../servo" }
 # time (from the binding author's fork; checksums are pinned in the crate).
 # It is the only automatic option on macOS. To link another build instead,
 # drop the feature and set MUJOCO_STATIC_LINK_DIR or MUJOCO_DYNAMIC_LINK_DIR.
-mujoco-rs = { version = "7.2.0", features = ["download-static-mujoco"] }
+mujoco-rs = { version = "7.2.0", features = ["download-static-mujoco", "viewer", "renderer-winit-fallback"] }

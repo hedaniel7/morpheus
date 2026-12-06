@@ -10,8 +10,12 @@
 
     <visual>
         <headlight diffuse=".8 .8 .8" ambient=".2 .2 .2" specular="1 1 1"/>
-        <global azimuth="120" elevation="-20"/>
+        <global azimuth="120" elevation="-20" offwidth="1280" offheight="720"/>
     </visual>
+
+    <asset>
+        <texture type="skybox" builtin="gradient" rgb1="0.3 0.45 0.6" rgb2="0.08 0.1 0.14" width="512" height="512"/>
+    </asset>
 
     <worldbody>
         <camera name="side" pos="-0.183 0.396 0.296" xyaxes="-0.783 -0.622 -0.000 0.332 -0.419 0.845"/>

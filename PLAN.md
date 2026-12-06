@@ -4,10 +4,10 @@ This is the working plan for the simulation side of Morpheus. The README
 describes the overall idea; this file records what we found when we looked at
 simulating the hand, what we decided, and what to do next.
 
-Status as of 2026-12-06: step 1 is done except for the open points in 1.6.
-Step 2 is done for rigid and stiff objects on MuJoCo 3.17. The readings do not
-tell those apart once the object's size is unknown, and soft objects cannot be
-simulated on 3.17. Whether to move to MuJoCo 4.x is the open decision, see 2.4.
+Status as of 2026-12-06: step 1 (except 1.6 hardware calibration) and step 2 are
+done. Soft bodies are parked; we stay on `mujoco-rs` 3.17 for rigid-object
+manipulation. Milestone 1 (live viewer + MP4 recording) is done; next is
+Milestone 2 (floating hand picking up and lifting a rigid object).
 
 ## Decision: MuJoCo
 
@@ -267,6 +267,27 @@ condition the plan set for forking or updating the Rust bindings. The options:
 - Fork `mujoco-rs` or ask upstream about 4.x, and repeat 2.2 with soft balls.
 - Stay on 3.17 and first test whether the stop position gives the object's
   size, which would make the squeeze usable for stiff objects.
+
+## Next milestones (2026-12-06)
+
+The task ladder in `IDEAS.md` (mugs, cutlery, plates) uses rigid objects, so
+soft-body detection no longer gates the simulator. We stay on `mujoco-rs` 3.17,
+do not fork the bindings, and revisit Python MuJoCo 4.x or Drake only when a
+task forces it.
+
+1. **Viewer and video (done).** `cargo run --release --example grasp_view`
+   opens a live MuJoCo window playing the cylinder (`--ball` for the ball)
+   grasp in real time with servo telemetry printed alongside. `--record
+   out.mp4` saves a 50 fps clip via `MjRenderer` + `ffmpeg`.
+2. **Floating hand pick-and-lift.** Normal gravity, a table, simple objects
+   (can-sized cylinder, box, rough mug), and a scripted wrist handle: approach,
+   close, lift, hold, place.
+3. **Iterate from video, then add arm + camera.** Fix what the clips expose
+   (thumb stall, fragile ball grasp, closing speed), and bring in the PiPER arm
+   and a camera early.
+4. **Hardware calibration in parallel.** As soon as one real finger + servo is
+   runnable, log an open/close current trace to anchor the servo and spring
+   parameters.
 
 ## Open questions
 

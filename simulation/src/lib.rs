@@ -228,6 +228,11 @@ impl Hand {
         &self.data
     }
 
+    /// Mutable MuJoCo state, for syncing with the viewer or renderer.
+    pub fn data_mut(&mut self) -> &mut MjData<Box<MjModel>> {
+        &mut self.data
+    }
+
     /// Steps each servo with its shaft's state and applies its torque.
     fn drive_servos(&mut self) {
         let dt = self.timestep();
