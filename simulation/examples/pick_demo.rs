@@ -1,7 +1,9 @@
 //! Live viewer and MP4 recorder for the floating-hand pick-and-lift scene.
 //!
 //! ```sh
-//! cargo run --release --example pick_demo                     # live window
+//! cargo run --release --example pick_demo                     # can, live window
+//! cargo run --release --example pick_demo -- --mug            # mug, live window
+//! cargo run --release --example pick_demo -- --mug --mass 0.8 --friction 0.25
 //! cargo run --release --example pick_demo -- --record out.mp4 # save 50 fps MP4
 //! ```
 
@@ -10,7 +12,9 @@ use std::process::{Command as Process, Stdio};
 use std::time::{Duration, Instant};
 
 use morpheus_simulation::Hand;
-use morpheus_simulation::scene::{PICK_DURATION, PickSequence, pick_hand};
+use morpheus_simulation::scene::{
+    PICK_DURATION, PickObject, PickSequence, pick_hand_with,
+};
 use mujoco_rs::prelude::*;
 use mujoco_rs::renderer::MjRenderer;
 use mujoco_rs::viewer::MjViewer;
@@ -21,16 +25,29 @@ const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
 
 fn main() {
+    let mut use_mug = false;
+    let mut mass = 0.22;
+    let mut friction = 0.8;
     let mut record: Option<String> = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--mug" => use_mug = true,
+            "--mass" => mass = args.next().expect("--mass needs kg").parse().unwrap(),
+            "--friction" => friction = args.next().expect("--friction needs a value").parse().unwrap(),
             "--record" => record = Some(args.next().expect("--record needs a path")),
-            other => panic!("unknown argument: {other}\nusage: pick_demo [--record path.mp4]"),
+            other => panic!(
+                "unknown argument: {other}\nusage: pick_demo [--mug] [--mass kg] [--friction mu] [--record path.mp4]"
+            ),
         }
     }
 
-    let mut hand = pick_hand();
+    let object = if use_mug {
+        PickObject::Mug { mass, friction }
+    } else {
+        PickObject::Can
+    };
+    let mut hand = pick_hand_with(object);
     let sequence = PickSequence::from_hand(&hand);
     match record {
         Some(path) => record_video(&mut hand, &sequence, &path),

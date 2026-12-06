@@ -70,12 +70,12 @@ impl Object {
     /// Contact time constant of an object that does not give.
     pub const RIGID: f64 = 0.004;
 
-    /// A rigid ball of 30 mm radius, placed so that the thumb closes on it
-    /// against the middle, ring and little fingers.
+    /// A rigid ball of 25 mm radius, placed so that the fingers scoop it into
+    /// opposition with the curled thumb tip without wedging it toward the wrist.
     pub fn ball() -> Self {
         Self {
-            shape: Shape::Sphere { radius: 0.03 },
-            offset: 0.02,
+            shape: Shape::Sphere { radius: 0.025 },
+            offset: 0.03,
             mass: 0.05,
             contact_time: Self::RIGID,
         }
@@ -170,10 +170,9 @@ pub enum Grasp {
     /// Thumb turned across the palm, then the four fingers wrap the object
     /// against the palm. The thumb does not flex. Suits [`Object::cylinder`].
     Power,
-    /// Thumb turned across the palm, then the thumb flexes while the four
-    /// fingers close, so that the object is held between the thumb and the
-    /// fingers. Suits [`Object::ball`]. The thumb's second cable is not
-    /// used: pulling it as well throws the ball out of the hand.
+    /// Thumb turned across the palm with its tip pre-curled (`thumb_tendon`),
+    /// then the thumb flexes while the four fingers close, locking the object
+    /// between the thumb tip and the fingers. Suits [`Object::ball`].
     Opposed,
 }
 
@@ -183,7 +182,15 @@ impl Grasp {
     pub fn schedule(self) -> &'static [(f64, usize)] {
         match self {
             Grasp::Power => &[(0.0, 0), (0.3, 3), (0.3, 4), (0.3, 5), (0.3, 6)],
-            Grasp::Opposed => &[(0.0, 0), (0.3, 1), (0.3, 3), (0.3, 4), (0.3, 5), (0.3, 6)],
+            Grasp::Opposed => &[
+                (0.0, 0),
+                (0.0, 2),
+                (0.2, 1),
+                (0.2, 3),
+                (0.2, 4),
+                (0.2, 5),
+                (0.2, 6),
+            ],
         }
     }
 
@@ -237,11 +244,41 @@ pub fn opening(channel: usize, current_limit: u16) -> Command {
     }
 }
 
+/// Object placed on the table in `scene_pick.xml`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PickObject {
+    /// Default can-sized cylinder (r = 22 mm, h = 110 mm, 100 g).
+    Can,
+    /// Upright ceramic mug (r = 26 mm, h = 96 mm, side handle).
+    Mug {
+        /// Total mass, in kg.
+        mass: f64,
+        /// Sliding friction coefficient of the mug surface.
+        friction: f64,
+    },
+}
+
+impl PickObject {
+    /// A 220 g ceramic mug with normal grip friction.
+    pub fn mug() -> Self {
+        Self::Mug {
+            mass: 0.22,
+            friction: 0.8,
+        }
+    }
+}
+
 /// Builds the free-floating hand in `scene_pick.xml` welded to its mocap
 /// wrist handle, with normal gravity and a cylinder resting on a table.
 ///
 /// The hand starts at `wrist_target`'s pose from `scene_pick.xml`.
 pub fn pick_hand() -> Hand {
+    pick_hand_with(PickObject::Can)
+}
+
+/// Builds the free-floating hand in `scene_pick.xml` with the chosen table
+/// object.
+pub fn pick_hand_with(object: PickObject) -> Hand {
     let mut spec = MjSpec::from_xml(PICK_SCENE).expect("could not load the pick scene");
     let target = spec
         .body("wrist_target")
@@ -254,6 +291,40 @@ pub fn pick_hand() -> Hand {
     mount.add_free_joint();
     *mount.pos_mut() = start_pos;
     *mount.quat_mut() = start_quat;
+
+    if let PickObject::Mug { mass, friction } = object {
+        const R: f64 = 0.024;
+        const HALF_H: f64 = 0.054;
+        const COLOR: [f32; 4] = [0.18, 0.56, 0.62, 1.0];
+        let body = spec.body_mut("object").expect("the scene has no object");
+        body.pos_mut()[2] = HALF_H;
+        // Add a simple C-shaped side handle on the (-x, +y) side, clear of both
+        // the wrist mount and the wrapping fingertips.
+        let dir = [-0.866_025, 0.5];
+        let quat = [0.965_926, 0.0, 0.0, -0.258_819]; // Rz(-30 deg)
+        let handle_parts: [(f64, f64, [f64; 3], f64); 3] = [
+            (R + 0.008, 0.018, [0.010, 0.004, 0.004], 0.03 * mass),
+            (R + 0.008, -0.018, [0.010, 0.004, 0.004], 0.03 * mass),
+            (R + 0.016, 0.0, [0.004, 0.004, 0.022], 0.05 * mass),
+        ];
+        for (radial, z, size, part_mass) in handle_parts {
+            let g = body.add_geom();
+            g.set_type(MjtGeomBase::mjGEOM_BOX);
+            *g.pos_mut() = [dir[0] * radial, dir[1] * radial, z];
+            *g.quat_mut() = quat;
+            *g.size_mut() = size;
+            g.set_mass(part_mass);
+            g.set_condim(6);
+            *g.friction_mut() = [friction, 0.02, 0.002];
+            *g.rgba_mut() = COLOR;
+        }
+        let geom = spec.geom_mut("object").expect("the scene has no object geom");
+        *geom.size_mut() = [R, HALF_H, 0.0];
+        geom.set_mass(0.85 * mass);
+        *geom.friction_mut() = [friction, 0.02, 0.002];
+        *geom.rgba_mut() = COLOR;
+    }
+
     Hand::from_model(spec.compile().expect("could not compile the pick scene"))
 }
 
@@ -268,7 +339,7 @@ impl PickSequence {
     const GRASP: [f64; 3] = [0.045, -0.050, 0.072];
     const LIFT: [f64; 3] = [0.045, -0.050, 0.200];
     const CARRY: [f64; 3] = [0.045, 0.070, 0.200];
-    const PLACE: [f64; 3] = [0.045, 0.070, 0.072];
+    const PLACE: [f64; 3] = [0.045, 0.070, 0.068];
     const RETRACT: [f64; 3] = [0.045, 0.070, 0.240];
 
     /// Captures the wrist's starting pose from `hand`.
@@ -310,7 +381,6 @@ impl PickSequence {
                 hand.command(c, closing(c, current_limit));
             }
         } else if step == (5.0 / dt).round() as usize {
-            hand.command(0, opening(0, current_limit));
             for c in 3..7 {
                 hand.command(c, opening(c, current_limit));
             }

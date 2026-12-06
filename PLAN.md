@@ -200,8 +200,12 @@ prints the numbers below in about ten seconds.
   ring and little fingers. The index finger mostly misses the ball. This
   grasp is fragile: the ball shifts by 9 to 14 mm, and with softer contacts
   the index and little fingers slide off.
-- Balls in a power grasp are pushed out of the hand, and so are balls when
-  the thumb pulls both of its cables.
+- Balls in a power grasp are pushed out of the hand. In the opposed grasp above
+  (30 mm at 20 mm, without `thumb_tendon`), the ball also slowly drifted under
+  the thumb onto the wrist after ~3 s; pre-curling `thumb_tendon` at `t = 0`
+  holds all 16 tested combinations of `r = 22..30 mm` and `offset = 25..40 mm`
+  with ≤ 0.01 mm drift from 2 to 5 s (`offset = 20 mm` still rolls behind the
+  palm ridge). Tested across radii 22–30 mm in `simulation/tests/grasp.rs`.
 
 ### 2.2 Results
 

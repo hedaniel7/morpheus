@@ -99,18 +99,36 @@ fn empty_fingers_close_fully_below_the_current_limit() {
 
 #[test]
 fn thumb_opposes_the_fingers_on_the_ball() {
-    let mut hand = Object::ball().hand();
-    run(&mut hand, 0.5);
-    let start = hand.object_position().unwrap();
-    hand.grasp(Grasp::Opposed, 700, 1.5);
+    for radius in [0.022, 0.025, 0.028, 0.030] {
+        let ball = Object {
+            shape: Shape::Sphere { radius },
+            ..Object::ball()
+        };
+        let mut hand = ball.hand();
+        let initial = hand.object_position().unwrap();
+        run(&mut hand, 0.5);
+        hand.grasp(Grasp::Opposed, 700, 2.0);
+        let settled = hand.object_position().unwrap();
+        // Hold for three more seconds so slow slip-out under the thumb is caught.
+        run(&mut hand, 3.0);
+        let held = hand.object_position().unwrap();
 
-    // The ball rolls a little toward the wrist but stays in the hand.
-    assert!(distance(start, hand.object_position().unwrap()) < 0.02);
-    let thumb = body_force(&hand, "right_thumb_");
-    assert!(thumb > 5.0, "thumb {thumb} N");
-    for c in [4, 5] {
-        let force = finger_force(&hand, c);
-        assert!(force > 5.0, "{} {force} N", RIGHT_HAND[c].name);
+        assert!(
+            distance(initial, held) < 0.025,
+            "r={radius}: ball shifted {:.1} mm from initial pose",
+            distance(initial, held) * 1e3
+        );
+        assert!(
+            distance(settled, held) < 0.002,
+            "r={radius}: ball drifted {:.1} mm while held",
+            distance(settled, held) * 1e3
+        );
+        let thumb = body_force(&hand, "right_thumb_");
+        assert!(thumb > 5.0, "r={radius}: thumb {thumb} N");
+        for c in [4, 5] {
+            let force = finger_force(&hand, c);
+            assert!(force > 5.0, "r={radius}: {} {force} N", RIGHT_HAND[c].name);
+        }
     }
 }
 
