@@ -12,11 +12,14 @@
 //! ```
 
 use morpheus_control::dream::{self, Hypothesis};
-use morpheus_control::signals::ForceModel;
+use std::time::Duration;
+
+use morpheus_control::signals::{Baseline, ForceModel};
 use morpheus_control::skill::{self, Attempt, PickParams};
 use morpheus_simulation::depth::{dream_world, estimate_object};
 use morpheus_simulation::scene::{PickObject, pick_hand_with};
 use morpheus_simulation::sim_hand::SimHand;
+use mujoco_rs::viewer::MjViewer;
 
 /// Masses and frictions the hand considers possible for a mug.
 const MASSES: [f64; 5] = [0.2, 0.5, 0.9, 1.4, 2.0];
@@ -41,14 +44,6 @@ fn main() {
         numbers.get(1).copied().unwrap_or(0.3),
     );
 
-    // The real world: the hand does not know mass and friction.
-    let wake = || {
-        if view {
-            mug(mass, friction).with_viewer()
-        } else {
-            mug(mass, friction)
-        }
-    };
     let start = PickParams::default();
     let baseline = skill::calibrate(&mut mug(0.2, 0.8), start.current_limit, [-0.1, 0.0, 0.0]);
 
@@ -64,52 +59,64 @@ fn main() {
         seen.height * 1000.0
     );
 
+    // Awake: the real world, where the hand does not know mass and friction.
+    // A program can open only one window, so the first attempt opens it and
+    // the second one takes it over.
     println!("\nAwake, attempt 1 (hidden mug: {mass} kg, friction {friction})");
-    let first = in_own_thread(|| attempt(&mut wake(), &start, &baseline));
+    let mut hand = mug(mass, friction);
+    if view {
+        hand = hand.with_viewer();
+    }
+    let first = attempt(&mut hand, &start, &baseline);
+    let mut window = hand.take_viewer();
 
-    // Understand: which mugs would have failed the same way? The imagined
-    // mug is built only from what the camera saw.
+    // Understand and dream in the background; the window stays responsive.
+    // The imagined mug is built only from what the camera saw.
     let imagine = |h: Hypothesis| SimHand::new(dream_world(seen, h.mass, h.friction));
-    let candidates: Vec<Hypothesis> = MASSES
-        .iter()
-        .flat_map(|&mass| {
-            FRICTIONS
-                .iter()
-                .map(move |&friction| Hypothesis { mass, friction })
-        })
-        .collect();
-    let hypotheses =
-        dream::understand(&imagine, &first, &start, &baseline, &candidates, HYPOTHESES);
-    println!("\nUnderstand: the mug might be");
-    for h in &hypotheses {
-        println!("  {:.1} kg, friction {:.2}", h.mass, h.friction);
-    }
+    let dreamed = while_window_waits(&mut window, || {
+        let candidates: Vec<Hypothesis> = MASSES
+            .iter()
+            .flat_map(|&mass| {
+                FRICTIONS
+                    .iter()
+                    .map(move |&friction| Hypothesis { mass, friction })
+            })
+            .collect();
+        let hypotheses =
+            dream::understand(&imagine, &first, &start, &baseline, &candidates, HYPOTHESES);
+        println!("\nUnderstand: the mug might be");
+        for h in &hypotheses {
+            println!("  {:.1} kg, friction {:.2}", h.mass, h.friction);
+        }
 
-    // Dream: practise in all of those worlds.
-    println!(
-        "\nDream ({ROUNDS} rounds, 16 grasps in {} worlds each)",
-        hypotheses.len()
-    );
-    let rounds = dream::dream(&imagine, &hypotheses, &start, &baseline, ROUNDS, 7);
-    for (i, round) in rounds.iter().enumerate() {
         println!(
-            "  round {}: lifts {:>5.1} cm on average   ({})",
-            i + 1,
-            round.average_lift * 100.0,
-            dream::describe(&round.params)
+            "\nDream ({ROUNDS} rounds, 16 grasps in {} worlds each)",
+            hypotheses.len()
         );
-    }
-    let dreamed = rounds.last().expect("at least one round").params;
+        let rounds = dream::dream(&imagine, &hypotheses, &start, &baseline, ROUNDS, 7);
+        for (i, round) in rounds.iter().enumerate() {
+            println!(
+                "  round {}: lifts {:>5.1} cm on average   ({})",
+                i + 1,
+                round.average_lift * 100.0,
+                dream::describe(&round.params)
+            );
+        }
+        rounds.last().expect("at least one round").params
+    });
 
     println!("\nAwake, attempt 2 with the dreamed grasp");
-    in_own_thread(|| attempt(&mut wake(), &dreamed, &baseline));
+    let mut hand = mug(mass, friction);
+    if let Some(window) = window {
+        hand = hand.with_existing_viewer(window);
+    }
+    attempt(&mut hand, &dreamed, &baseline);
+    while hand.viewer_open() {
+        morpheus_control::Hand::tick(&mut hand);
+    }
 }
 
-fn attempt(
-    hand: &mut SimHand,
-    params: &PickParams,
-    baseline: &morpheus_control::signals::Baseline,
-) -> Attempt {
+fn attempt(hand: &mut SimHand, params: &PickParams, baseline: &Baseline) -> Attempt {
     let result = skill::pick(hand, params, baseline, &ForceModel::default());
     println!(
         "  lifted {:.1} cm, servos sense {}",
@@ -122,15 +129,30 @@ fn attempt(
             "slipping"
         }
     );
-    while hand.viewer_open() {
-        morpheus_control::Hand::tick(hand);
-    }
     result
 }
 
-/// Runs `work` in a thread of its own. Each OpenGL context (camera, viewer
-/// window) stays bound to the thread that made it; ending the thread frees
-/// it for the next one.
+/// Runs `work` in the background and keeps the window drawn meanwhile, so
+/// the desktop does not report it as frozen.
+fn while_window_waits<T: Send>(
+    window: &mut Option<MjViewer>,
+    work: impl FnOnce() -> T + Send,
+) -> T {
+    std::thread::scope(|scope| {
+        let job = scope.spawn(work);
+        while !job.is_finished() {
+            if let Some(window) = window.as_mut().filter(|w| w.running()) {
+                window.render().expect("viewer render failed");
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        job.join().expect("the dream thread panicked")
+    })
+}
+
+/// Runs `work` in a thread of its own. The depth camera's OpenGL context
+/// stays bound to the thread that made it; ending the thread frees the main
+/// thread for the viewer window.
 fn in_own_thread<T: Send>(work: impl FnOnce() -> T + Send) -> T {
     std::thread::scope(|scope| scope.spawn(work).join().expect("the thread panicked"))
 }

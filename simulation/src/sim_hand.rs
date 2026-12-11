@@ -44,6 +44,20 @@ impl SimHand {
         self
     }
 
+    /// Shows the hand in a window that is already open, for example one taken
+    /// from an earlier hand with [`SimHand::take_viewer`]. The scene must have
+    /// the same structure; only masses, frictions and positions may differ.
+    pub fn with_existing_viewer(mut self, viewer: MjViewer) -> Self {
+        self.viewer = Some(viewer);
+        self
+    }
+
+    /// Takes the window away, to keep it open for the next hand. A program
+    /// can open only one window, so it is handed on rather than reopened.
+    pub fn take_viewer(&mut self) -> Option<MjViewer> {
+        self.viewer.take()
+    }
+
     /// Whether a viewer window is open.
     pub fn viewer_open(&self) -> bool {
         self.viewer.as_ref().is_some_and(|v| v.running())
