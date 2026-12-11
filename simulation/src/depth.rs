@@ -20,7 +20,7 @@ const HEIGHT: u32 = 120;
 /// (excludes the table surface below 10 mm and the serving tray at y > 0.11).
 const WORKSPACE_X: [f64; 2] = [0.02, 0.30];
 const WORKSPACE_Y: [f64; 2] = [-0.14, 0.11];
-const WORKSPACE_Z: [f64; 2] = [0.010, 0.28];
+const WORKSPACE_Z: [f64; 2] = [0.010, 0.45];
 
 /// Exclusion radius around each known robot hand link (standard self-filtering
 /// from joint encoders — never uses object ground truth).

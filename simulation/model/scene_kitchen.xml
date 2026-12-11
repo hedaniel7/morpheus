@@ -18,6 +18,7 @@
 
     <worldbody>
         <camera name="kitchen" pos="0.54 0.40 0.30" xyaxes="-0.685 0.729 0.000 -0.250 -0.235 0.939"/>
+        <camera name="closeup" pos="0.52 0.34 0.28" xyaxes="-0.657 0.754 0.000 -0.197 -0.172 0.965"/>
 
         <!-- Kitchen counter surface at z = 0 -->
         <geom name="table" type="box" pos="0.16 0.10 -0.02" size="0.45 0.45 0.02"

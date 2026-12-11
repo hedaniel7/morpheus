@@ -10,8 +10,10 @@
 //! loads real 3D-scanned household objects onto a kitchen counter.
 
 pub mod depth;
+pub mod film;
 pub mod objects;
 pub mod scene;
+pub mod wake_sleep;
 
 use std::path::Path;
 

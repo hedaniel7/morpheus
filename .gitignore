@@ -3,3 +3,4 @@ MUJOCO_LOG.TXT
 /.mujoco
 /.objects
 /.papers
+/.demos

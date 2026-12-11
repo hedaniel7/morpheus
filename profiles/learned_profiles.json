@@ -1,0 +1,38 @@
+[
+  {
+    "name": "heavy_mug",
+    "radius_mm": 55.7,
+    "height_mm": 104.0,
+    "current_limit": 850,
+    "height_frac": 0.480,
+    "radial_offset_m": 0.0120,
+    "thumb_delay_s": 0.300,
+    "palm_tilt_deg": 0.0,
+    "attempts": 2,
+    "lesson": "Slippery heavy mug needs firm 850 limit, +12 mm palm seating for handle offset, and 0.30 s thumb delay"
+  },
+  {
+    "name": "tall_jar",
+    "radius_mm": 42.9,
+    "height_mm": 183.5,
+    "current_limit": 400,
+    "height_frac": 0.550,
+    "radial_offset_m": 0.0000,
+    "thumb_delay_s": 0.150,
+    "palm_tilt_deg": 0.0,
+    "attempts": 1,
+    "lesson": "Hourglass jar neck gives geometric form-closure; gentle 400 limit lifts 11.2 cm on Attempt 1 without dreaming"
+  },
+  {
+    "name": "short_cup",
+    "radius_mm": 42.5,
+    "height_mm": 71.6,
+    "current_limit": 800,
+    "height_frac": 0.450,
+    "radial_offset_m": 0.0040,
+    "thumb_delay_s": 0.000,
+    "palm_tilt_deg": 15.0,
+    "attempts": 3,
+    "lesson": "Short tapered cup slips on side grasp; 15 deg downward tilt + simultaneous thumb (0.00 s) + 800 limit lifts 14.2 cm cleanly"
+  }
+]

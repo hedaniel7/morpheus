@@ -1,0 +1,145 @@
+# Wake-Sleep Learning Log
+
+Active multimodal grasp learning on the Aero Hand Open (7 tendon servos, zero
+touch sensors) in Rust + MuJoCo 4.1, inspired by
+[Generaloid](https://github.com/iambodha/Hacklab-Robotics-Hackathon-2) and
+*Language Models Need Sleep* (arXiv:2606.03979).
+
+## How the loop works
+
+```
+Real scanned object (unknown mass, friction, fine shape)
+  │
+  ├─► 1. LOOK        Single-view depth camera -> DepthEstimate (center, radius, height)
+  │                  Memory lookup in profiles/learned_profiles.json by (radius, height)
+  │
+  ├─► 2. WAKE        Execute bounded SkillParams (5 knobs, hard safety clamps)
+  │                  Observe ONLY RGB snapshots + servo currents/positions + depth lift
+  │
+  ├─► 3. DIAGNOSE    Multimodal agent (Gemini) inspects rendered 3-panel strip + telemetry
+  │                  Writes explicit physical hypothesis (never reads hidden mass/friction)
+  │
+  ├─► 4. SLEEP       Run offline rollouts in a coarse blue cylinder Dream World built ONLY
+  │                  from DepthEstimate (never the real scanned mesh)
+  │
+  └─► 5. CONSOLIDATE Retry Wake with dream-verified params -> save versioned shape profile
+                     (upserts by name, never overwrites profiles for other shapes)
+```
+
+## Control interface (bounded action space)
+
+Every attempt uses the exact same `run_attempt()` function in
+`simulation/src/wake_sleep.rs` on both real scanned objects and coarse dream
+cylinders, parameterized by 5 hard-clamped knobs:
+
+| Parameter | Hard safety bounds | Baseline | Physical meaning |
+|---|---|---|---|
+| `current_limit` | `350 ..= 950` | `400` | Servo current cap during grasp & lift |
+| `height_frac` | `0.15 ..= 0.85` | `0.55` | Target grasp height as fraction of depth height |
+| `radial_offset_m` | `-0.025 ..= +0.025` | `0.000` | Palm seating closer (`+`) or farther (`-`) |
+| `thumb_delay_s` | `0.00 ..= 0.50` | `0.15` | Delay of thumb closure after the 4 fingers |
+| `palm_tilt_deg` | `-5 ..= 75` | `0` | Roll of palm downward toward table (side -> angled) |
+
+## Summary of results (real 3D-scanned objects)
+
+All perception, terminal output during `wake_sleep attempt`, sensory logs
+(`profiles/episodes.jsonl`), and verdicts (`sensory_success()`) use **only**
+the depth camera and servo readings. Offline evaluation metrics (`true_lift`,
+`true_tilt`) are written strictly to a separate `profiles/eval.jsonl` and
+reported in `[eval]` columns below for post-hoc verification only.
+
+| ID | Real scanned object | Depth fit `(R, H)` | Wake 1 (baseline `400`) | Learned profile | Final Wake (`depth_lift` / `[eval]`) |
+|---|---|---|---|---|---|
+| **A** | `MugWhiteYellow` (heavy wet mug) | `55.7 mm, 104.0 mm` | **FAIL** (`1.7 cm`, slipped) | `heavy_mug` (`lim 850, h 0.48, rad +12mm, thumb 0.30s`) | **PASS** (`13.6 cm` / `[eval] 13.0 cm`, 0 slip) |
+| **B** | `CoffeeJar` (tall sculpted jar) | `42.9 mm, 183.5 mm` | **PASS** (`11.2 cm`, 0 slip) | `tall_jar` (`lim 400, h 0.55, rad 0mm, thumb 0.15s`) | **PASS 1-shot** (`11.2 cm` / `[eval] 11.8 cm`) |
+| **C** | `Cup` (short tapered bowl) | `42.5 mm, 71.6 mm` | **FAIL** (`0.1 cm`, slipped) | `short_cup` (`lim 800, h 0.45, rad +4mm, thumb 0.00s, tilt 15°`) | **PASS** (`14.8 cm` / `[eval] 14.2 cm`) |
+| **D** | `Ramekin` (ultra-short 43 mm bowl) | `38.3 mm, 43.5 mm` | **FAIL** (`0.1 cm`, missed rim) | *none (honest physical limit)* | **FAIL** (`0.1 cm` — needs `+Y` wrist pitch) |
+| **E** | `MugPorcelain` (**held-out unseen**) | `46.9 mm, 114.1 mm` | **FAIL** (`0.1 cm`, slipped) | matched `heavy_mug` (`d = 0.44`) | **ZERO-SHOT PASS** (`11.7 cm` / `[eval] 12.4 cm`, 0 slip) |
+
+## Per-object Wake-Sleep episodes
+
+### Object A — Heavy Slippery Mug (`MugWhiteYellow`)
+- **Look:** Depth fit `R = 55.7 mm, H = 104.0 mm` (`493 pts`), no memory match.
+- **Wake 1 (baseline `limit=400`):** All 4 fingers made even contact
+  (`closed_before = [0.32, 0.34, 0.35, 0.29]`, currents saturated at `-400`,
+  estimated cable tension `29.6 N`), then slipped during lift
+  (`closed_after = [0.73, 0.67, 0.50, 0.62]`, `depth_lift = 1.7 cm`).
+- **Multimodal diagnosis:** Geometry was good, so failure was insufficient
+  holding force under load. Visual inspection of `a_look.png` also revealed why
+  depth overestimated radius (`55.7 mm`): the protruding yellow handle widened
+  the single-view bounding box, while the actual graspable mug body is `~44 mm`.
+- **Offline Sleep (4 coarse blue cylinder dreams at `r = 44 mm`):**
+  1. `lim=400` (`1.10 kg, μ=0.22`) -> `FAIL (0.1 cm)` — reproduces Wake 1 slip.
+  2. `lim=650, rad=+4mm` (`1.10 kg, μ=0.22`) -> `FAIL (0.1 cm)` — still slips.
+  3. `lim=850, h=0.48, rad=+12mm, thumb=0.30s` (`0.85 kg, μ=0.28`) -> lifts `10.3 cm`.
+  4. `lim=850, h=0.48, rad=+12mm, thumb=0.30s` (`0.70 kg, μ=0.30`) -> **DREAM OK (`11.7 cm`, `slipped=false`)**.
+- **Wake 2:** **HELD** on first retry (`depth_lift = 13.6 cm`, `[eval] 13.0 cm`,
+  `closed` drift `< 0.01` across all 4 fingers). Saved as `heavy_mug`.
+
+### Object B — Tall Sculpted Coffee Jar (`CoffeeJar`)
+- **Look:** Depth fit `R = 42.9 mm, H = 183.5 mm` (`981 pts`), no memory match
+  (far from `heavy_mug` in height).
+- **Wake 1 (baseline `limit=400`):** **HELD on Attempt 1** (`depth_lift = 11.2 cm`,
+  `[eval] 11.8 cm`, `slipped = false`, `29.6 N`). Visual inspection showed the
+  jar's sculpted hourglass waist provides geometric form-closure under the
+  flared lid.
+- **Consolidation:** Zero dreaming wasted and no over-squeezing — saved directly
+  as gentle `tall_jar` (`limit = 400`).
+
+### Object C — Short Tapered Cup (`Cup`)
+- **Look:** Depth fit `R = 42.5 mm, H = 71.6 mm` (`277 pts`), no memory match.
+- **Wake 1 (baseline `limit=400, tilt=0°`):** **FAILED** (`depth_lift = 0.1 cm`).
+  Visual inspection + telemetry (`closed_before[0] = 0.59` vs `0.34..0.37`)
+  showed the index finger curling over the top rim into empty air while the
+  short tapered cup slid straight out of the lower fingers.
+- **Offline Sleep (coarse `r = 42.5 mm, h = 71.6 mm` blue cylinder):**
+  - Side grasps (`tilt = 0°`) failed even at `limit = 800..900`.
+  - Rolling the palm downward (`tilt = 30..45°`) succeeded cleanly in Dream
+    (`12.1–12.4 cm`, upright `4.4–5.6°` tilt).
+- **Sim-to-real taper gap & Wake refinement:**
+  - Wake 2 (`tilt = 65°, rad = +15 mm`) lifted `2.4 cm` before the real cup's
+    conical lower taper popped out sideways.
+  - Visual inspection showed delayed thumb closure let the high-force fingers
+    tip the light cup over. Switching to simultaneous thumb closure
+    (`thumb = 0.00 s`) + moderate `15°` downward tilt + `limit = 800, h = 0.45, rad = +4 mm`
+    trapped the cup symmetrically and lifted **`14.8 cm`** (`[eval] 14.2 cm`,
+    `slipped = false`). Saved as `short_cup`.
+
+### Object D — 43 mm Ramekin (`Ramekin`) — Honest Physical Limit
+- **Look:** Depth fit `R = 38.3 mm, H = 43.5 mm` (`174 pts`), no memory match.
+- **Wake 1 & Dream sweeps (`tilt = 0..75°`):** All failed (`0.1 cm`).
+  - At low tilt, the rigid wrist mount (`tetheria_mount`) hits counter clearance
+    before the fingers can get below the 43 mm rim.
+  - At steep roll (`55–75°`), fingers close across the top without symmetrical
+    opposition below the rim.
+  - **Key sensory finding:** On Wake 1, fingers collided with the thumb in empty
+    air above the ramekin, so servo slip alone looked quiet (`slipped = false`),
+    while the depth camera immediately caught the failure (`depth_lift = 0.1 cm`).
+- **Takeaway:** Picking a 43 mm low-profile dish requires a 6th degree of
+  freedom (`+Y` wrist pitch so fingertips point straight down into a top pinch),
+  not just `-X` palm roll.
+
+### Non-forgetting & Zero-Shot Transfer (`verify-all`)
+After saving all 3 profiles into `profiles/learned_profiles.json` (and full
+attempt history into `profiles/episodes.jsonl`), running `verify-all` from
+scratch (depth camera -> `ProfileStore::match_shape` -> `run_attempt`):
+
+- **A (`MugWhiteYellow`):** matched `heavy_mug (d = 0.00)` -> **PASS** (`+13.0 cm`) — no forgetting.
+- **B (`CoffeeJar`):** matched `tall_jar (d = 0.00)` -> **PASS** (`+11.8 cm`) — no forgetting.
+- **C (`Cup`):** matched `short_cup (d = 0.00)` -> **PASS** (`+14.2 cm`) — no forgetting.
+- **E (`MugPorcelain`, never seen during learning):** failed baseline (`0.0 cm`),
+  automatically matched `heavy_mug (d = 0.44)` purely from depth shape ->
+  **ZERO-SHOT PASS on Attempt 1** (`+12.4 cm`, `12.3°` tilt, 0 slip).
+
+## Reproducing & watching the demo
+
+```sh
+# Watch the labeled 1280x960 demo video (generated locally, gitignored)
+mpv .demos/wake_sleep_demo.mp4
+
+# Re-run the full non-forgetting + zero-shot check in Rust
+cargo run --release --example wake_sleep -- verify-all
+
+# Run the automated non-forgetting + zero-shot integration tests
+cargo test --release --test wake_sleep
+```

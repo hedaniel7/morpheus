@@ -263,6 +263,11 @@ fn add_scanned_body(spec: &mut MjSpec, item: &ScannedBody<'_>) {
         cg.set_meshname(col);
         cg.set_group(3);
         cg.set_condim(6);
+        if item.free_joint {
+            // Let the object's own sliding friction govern contact instead of
+            // MuJoCo taking the max with the hand's default 0.8 friction.
+            cg.set_priority(1);
+        }
         *cg.friction_mut() = [item.friction, 0.02, 0.002];
         if let Some(m) = part_mass {
             cg.set_mass(m);
