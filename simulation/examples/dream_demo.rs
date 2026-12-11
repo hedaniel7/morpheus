@@ -54,8 +54,8 @@ fn main() {
 
     // Look before touching: the depth camera measures where the mug is and
     // how big it is. Mass and friction stay unknown.
-    let seen =
-        estimate_object(mug(mass, friction).sim_mut(), "pick").expect("the camera sees the mug");
+    let seen = in_own_thread(|| estimate_object(mug(mass, friction).sim_mut(), "pick"))
+        .expect("the camera sees the mug");
     println!(
         "Look: a cylinder at ({:.3}, {:.3}) m, radius {:.1} mm, height {:.1} mm",
         seen.center[0],
@@ -65,7 +65,7 @@ fn main() {
     );
 
     println!("\nAwake, attempt 1 (hidden mug: {mass} kg, friction {friction})");
-    let first = attempt(&mut wake(), &start, &baseline);
+    let first = in_own_thread(|| attempt(&mut wake(), &start, &baseline));
 
     // Understand: which mugs would have failed the same way? The imagined
     // mug is built only from what the camera saw.
@@ -102,7 +102,7 @@ fn main() {
     let dreamed = rounds.last().expect("at least one round").params;
 
     println!("\nAwake, attempt 2 with the dreamed grasp");
-    attempt(&mut wake(), &dreamed, &baseline);
+    in_own_thread(|| attempt(&mut wake(), &dreamed, &baseline));
 }
 
 fn attempt(
@@ -126,4 +126,11 @@ fn attempt(
         morpheus_control::Hand::tick(hand);
     }
     result
+}
+
+/// Runs `work` in a thread of its own. Each OpenGL context (camera, viewer
+/// window) stays bound to the thread that made it; ending the thread frees
+/// it for the next one.
+fn in_own_thread<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| scope.spawn(work).join().expect("the thread panicked"))
 }
