@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 
 use morpheus_control::{CHANNELS, TICK};
 use morpheus_servo::Command;
+use mujoco_rs::prelude::*;
+use mujoco_rs::renderer::MjRenderer;
 use mujoco_rs::viewer::MjViewer;
 
 use crate::{Hand, RIGHT_HAND};
@@ -15,7 +17,19 @@ pub struct SimHand {
     wrist: [f64; 3],
     wrist_quat: [f64; 4],
     viewer: Option<MjViewer>,
+    film: Option<Film>,
 }
+
+/// Offscreen camera that keeps a picture every few ticks.
+struct Film {
+    renderer: MjRenderer,
+    frames: Vec<Vec<u8>>,
+    ticks: usize,
+}
+
+/// Ticks between two filmed pictures: 5 × 10 ms, so 20 pictures per second
+/// of simulated time.
+const TICKS_PER_FRAME: usize = 5;
 
 impl SimHand {
     /// Wraps a hand built with [`crate::scene::pick_hand_with`].
@@ -27,7 +41,44 @@ impl SimHand {
             wrist,
             wrist_quat,
             viewer: None,
+            film: None,
         }
+    }
+
+    /// Films the hand offscreen through the scene camera `camera`, one RGB
+    /// picture of `width` × `height` every 50 ms of simulated time. Works in
+    /// any thread, unlike the viewer window.
+    ///
+    /// # Panics
+    /// Panics if the scene has no such camera or rendering fails.
+    pub fn filmed(mut self, camera: &str, width: u32, height: u32) -> Self {
+        let model = self.hand.data().model();
+        let id = model
+            .name_to_id(MjtObjBase::mjOBJ_CAMERA, camera)
+            .unwrap_or_else(|| panic!("the scene has no camera {camera}"));
+        let renderer = MjRenderer::builder()
+            .width(width)
+            .height(height)
+            .num_visual_internal_geom(500)
+            .rgb(true)
+            .depth(false)
+            .camera(MjvCamera::new_fixed(id))
+            .build(model)
+            .expect("could not start the offscreen camera");
+        self.film = Some(Film {
+            renderer,
+            frames: Vec::new(),
+            ticks: 0,
+        });
+        self
+    }
+
+    /// The pictures filmed so far, oldest first.
+    pub fn take_frames(&mut self) -> Vec<Vec<u8>> {
+        self.film
+            .as_mut()
+            .map(|film| std::mem::take(&mut film.frames))
+            .unwrap_or_default()
     }
 
     /// Opens a window that shows the hand, and slows the simulation down to
@@ -123,6 +174,15 @@ impl morpheus_control::Hand for SimHand {
         let start = Instant::now();
         for _ in 0..(TICK / self.hand.timestep()).round() as usize {
             self.hand.step();
+        }
+        if let Some(film) = self.film.as_mut() {
+            if film.ticks % TICKS_PER_FRAME == 0 {
+                film.renderer.sync_data(self.hand.data_mut()).expect("filming failed");
+                film.renderer.render().expect("filming failed");
+                let picture = film.renderer.rgb_flat().expect("the camera films in colour");
+                film.frames.push(picture.to_vec());
+            }
+            film.ticks += 1;
         }
         if let Some(viewer) = self.viewer.as_mut().filter(|v| v.running()) {
             viewer.sync_data(self.hand.data_mut());

@@ -124,6 +124,8 @@ pub struct Round {
     pub params: PickParams,
     /// How high it lifts the object, averaged over the imagined worlds, in m.
     pub average_lift: f64,
+    /// Every grasp this round tried, for replaying or filming the dream.
+    pub tried: Vec<PickParams>,
 }
 
 /// Practises in the imagined worlds of `hypotheses`, starting around
@@ -149,6 +151,7 @@ pub fn dream<H: Hand>(
     let mut best = Round {
         params: *start,
         average_lift: f64::NEG_INFINITY,
+        tried: Vec::new(),
     };
 
     for _ in 0..rounds {
@@ -180,11 +183,10 @@ pub fn dream<H: Hand>(
             spread[i] = variance.sqrt().max((KNOBS[i].high - KNOBS[i].low) / 40.0);
         }
         if elite[0].0 > best.average_lift {
-            best = Round {
-                params: params_from(start, elite[0].1),
-                average_lift: elite[0].0,
-            };
+            best.params = params_from(start, elite[0].1);
+            best.average_lift = elite[0].0;
         }
+        best.tried = tries.iter().map(|&knobs| params_from(start, knobs)).collect();
         history.push(best.clone());
     }
     history
