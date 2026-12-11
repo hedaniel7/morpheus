@@ -8,10 +8,13 @@
 //! - [`signals`] turns those readings into contact and cable tension.
 //! - [`skill`] picks an object up, with its choices as explicit parameters,
 //!   and logs every reading so that a later step can learn from attempts.
+//! - [`dream`] learns between attempts: it works out what the object might
+//!   be and practises in imagined worlds.
 //!
 //! The code only talks to a [`Hand`], which the simulation implements today
 //! and the real hand's firmware link will implement later.
 
+pub mod dream;
 pub mod signals;
 pub mod skill;
 

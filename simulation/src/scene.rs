@@ -308,6 +308,9 @@ pub fn pick_hand_at(object: PickObject, offset_xy: [f64; 2]) -> Hand {
     body.pos_mut()[1] += offset_xy[1];
 
     if let PickObject::Mug { mass, friction } = object {
+        // Without a higher priority MuJoCo takes the larger friction of the
+        // two sides, so the hand's 0.8 would always win over the mug's.
+        const MUG_PRIORITY: i32 = 1;
         const R: f64 = 0.024;
         const HALF_H: f64 = 0.054;
         const COLOR: [f32; 4] = [0.18, 0.56, 0.62, 1.0];
@@ -329,12 +332,15 @@ pub fn pick_hand_at(object: PickObject, offset_xy: [f64; 2]) -> Hand {
             *g.size_mut() = size;
             g.set_mass(part_mass);
             g.set_condim(6);
+            g.set_priority(MUG_PRIORITY);
             *g.friction_mut() = [friction, 0.02, 0.002];
             *g.rgba_mut() = COLOR;
         }
         let geom = spec.geom_mut("object").expect("the scene has no object geom");
         *geom.size_mut() = [R, HALF_H, 0.0];
         geom.set_mass(0.85 * mass);
+        geom.set_condim(6);
+        geom.set_priority(MUG_PRIORITY);
         *geom.friction_mut() = [friction, 0.02, 0.002];
         *geom.rgba_mut() = COLOR;
     }

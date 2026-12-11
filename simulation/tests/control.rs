@@ -71,10 +71,9 @@ fn an_empty_close_is_not_contact() {
 /// stand-in agrees.
 #[test]
 fn grips_firmer_until_the_servos_stop_sensing_slip() {
-    // Heavy enough to slip at a light grip. The mug's friction does not
-    // matter: MuJoCo takes the larger of the two sides, the hand's 0.8.
+    // Heavy enough to slip at a light grip, light enough to hold at a firm one.
     let mug = PickObject::Mug {
-        mass: 3.0,
+        mass: 2.5,
         friction: 0.8,
     };
     let params = PickParams {

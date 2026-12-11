@@ -40,7 +40,7 @@ cargo test --release -p morpheus-simulation --test control
   tries again with a higher current limit, deciding from the servos alone:
 
   ```sh
-  cargo run --release --example firmer_grip            # 3 kg mug
+  cargo run --release --example firmer_grip            # 2.5 kg mug
   cargo run --release --example firmer_grip -- 1.8 0.8   # mass in kg, friction
   ```
 

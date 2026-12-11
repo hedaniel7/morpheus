@@ -113,8 +113,16 @@ fn floating_hand_picks_lifts_carries_and_places_mug() {
         out.contacts
     );
     // While carrying the mug, all four fingers stall against it at the limit.
-    assert!(out.carry_cur.iter().all(|&c| c == -700), "{:?}", out.carry_cur);
-    assert!(out.carry_pos.iter().all(|&p| p > 500), "{:?}", out.carry_pos);
+    assert!(
+        out.carry_cur.iter().all(|&c| c == -700),
+        "{:?}",
+        out.carry_cur
+    );
+    assert!(
+        out.carry_pos.iter().all(|&p| p > 500),
+        "{:?}",
+        out.carry_pos
+    );
 }
 
 #[test]
@@ -167,20 +175,22 @@ fn heavy_slippery_mug_slips_at_low_current_but_lifts_at_high_current() {
     // At limit 500 an empty finger can still close fully (unlike 350, which
     // stalls against the model's own spring/damping), so slipping shows up
     // clearly in the servo positions.
+    // Friction only counts since the mug has contact priority; before, the
+    // hand's 0.8 silently won and 0.20 behaved like 0.8.
     let mug = PickObject::Mug {
-        mass: 1.8,
-        friction: 0.20,
+        mass: 0.8,
+        friction: 0.30,
     };
     let gentle = run_pick(mug, 500);
     let firm = run_pick(mug, 900);
 
-    // At limit 500 the heavy, slippery mug slips in the fingers (at least one
-    // finger closes far past the ~1200 hold position) and fails to stand upright.
+    // At limit 500 the heavy, slippery mug slips out of the fingers (at least
+    // one finger closes far past the ~1200 hold position) and stays behind.
     assert!(
-        gentle.carry_pos.iter().any(|&p| p < 600) && gentle.placed_tilt_deg > 30.0,
-        "expected gentle grip to slip observably: pos={:?} tilt={:.1} deg",
+        gentle.carry_pos.iter().any(|&p| p < 600) && gentle.carried[2] - gentle.start[2] < 0.02,
+        "expected gentle grip to slip observably: pos={:?} carried={:?}",
         gentle.carry_pos,
-        gentle.placed_tilt_deg
+        gentle.carried
     );
     // Raising the current limit to 900 holds all fingers steady and places upright.
     assert!(
