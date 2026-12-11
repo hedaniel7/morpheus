@@ -1,4 +1,5 @@
 /target
-/MUJOCO_LOG.TXT
+MUJOCO_LOG.TXT
 /.mujoco
 /.objects
+/.papers

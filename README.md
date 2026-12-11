@@ -99,7 +99,9 @@ To build it, MuJoCo 4.1.0 has to be set up once per checkout:
 
 ```sh
 scripts/setup-mujoco.sh    # then: cargo test, cargo run --example pick_demo
-scripts/setup-objects.sh   # optional real 3D-scanned objects: cargo run --release --example kitchen_demo -- --object mug
+scripts/setup-objects.sh   # optional real 3D-scanned objects + wire dish rack:
+                           # cargo run --release --example dish_rack_demo
+                           # cargo run --release --example kitchen_demo -- --object mug
 ```
 
 On Linux the script downloads the official release. On macOS it uses the

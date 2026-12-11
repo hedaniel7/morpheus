@@ -4,14 +4,16 @@ This is the working plan for the simulation side of Morpheus. The README
 describes the overall idea; this file records what we found when we looked at
 simulating the hand, what we decided, and what to do next.
 
-Status as of 2026-12-06: step 1 (except 1.6 hardware calibration), step 2,
+Status as of 2026-12-07: step 1 (except 1.6 hardware calibration), step 2,
 Milestone 1 (viewer/MP4), Milestone 2 (floating-hand pick-and-lift for can and
-mug), and the move to **MuJoCo 4.1.0** (macOS + Linux via
-`hedaniel7/mujoco-rs@mujoco-4.1` and `scripts/setup-mujoco.sh`) are done.
-Drake (`origin/drake-spike`) and other area-contact options are parked in
-`IDEAS.md`. Next is `control/` v1: proprioceptive grasping of a mug with
-unknown mass and friction using only servo position and current, followed by
-the dish-rack scene and wake/dream adaptation.
+mug), Milestone 4's first real-asset baseline (Google Scanned Objects kitchen
+counter + RoboCasa `DishRack037` wire dish rack with upright plate
+pick-and-place), and the move to **MuJoCo 4.1.0** (macOS + Linux via
+`hedaniel7/mujoco-rs@mujoco-4.1` and `scripts/setup-mujoco.sh`) are in place on
+the feature branches. Drake (`origin/drake-spike`) and other area-contact
+options are parked in `IDEAS.md`. Next is connecting `control/` v1 to the real
+scanned objects and dish rack, polishing the grasp/place trajectories, and then
+wake/dream adaptation.
 
 ## Decision: MuJoCo
 
@@ -308,11 +310,25 @@ would add unnecessary complexity for v1; Drake, Newton + MuJoCo Warp, and
    calibration, contact and tension estimation from current, adaptive slip /
    too-heavy handling on mugs of unknown mass and friction, and attempt logging
    so wake/dream can sit directly on top in v2.
-4. **Real scanned household objects (next).** Replace primitive placeholder
-   objects with real 3D-scanned, textured MuJoCo assets (from Google Scanned
-   Objects / `mujoco_scanned_objects` and RoboCasa) — ceramic mugs, cups,
-   bottles, bowls — so visual demos and contact geometry match real everyday
-   manipulation.
+4. **Real scanned household objects & wire dish rack (v1 baseline done).**
+   `scripts/setup-objects.sh` fetches curated real 3D-scanned, textured MuJoCo
+   assets (Google Scanned Objects via `kevinzakka/mujoco_scanned_objects`,
+   CC-BY 4.0 / MIT) plus the RoboCasa Lightwheel wire dish rack (`DishRack037`,
+   Apache-2.0, extracted via HTTP range requests without downloading the full
+   archive). Two scenes in `simulation/src/objects.rs`:
+   - **Kitchen counter → porcelain tray** (`scene_kitchen.xml`,
+     `examples/kitchen_demo.rs`, `tests/kitchen.rs`): coffee jar, ceramic mugs,
+     and cup lift, carry 20 cm, and land upright (`0.4°–2.0°` tilt).
+   - **Wire dish rack → counter** (`scene_dish_rack.xml`,
+     `examples/dish_rack_demo.rs`, `tests/dish_rack.rs`): uses `DishRack037`'s
+     160 per-wire box collision geoms (skipping its 32 coarse CoACD hulls that
+     would bridge across plate slots) so a scanned ceramic salad plate stands
+     stably upright in the center slot alongside a drying mug. A first scripted
+     rim pinch, vertical lift, cubic-Bezier carry/pitch, and flat placement
+     passes end-to-end (`0.4°` final tilt). **Known limitation:** the rim grasp
+     and release/placement choreography is still visually awkward and open-loop;
+     smoothing the hand motion, handling slot snagging on wider plates, and
+     wiring `control/` onto the scene are next.
 5. **Wake/dream, arm + camera, and hardware calibration (v2).** System
    identification and simulated practice between attempts, PiPER arm + camera
    replacing the floating wrist and oracle pose, and real-hand current traces

@@ -14,8 +14,14 @@ use crate::scene::{closing, opening};
 /// Path to the kitchen counter scene MJCF.
 pub const KITCHEN_SCENE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/model/scene_kitchen.xml");
 
+/// Path to the dish-rack kitchen counter scene MJCF.
+pub const DISH_RACK_SCENE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/model/scene_dish_rack.xml");
+
 /// Total duration of [`KitchenSequence`], in s.
 pub const KITCHEN_DURATION: f64 = 7.4;
+
+/// Total duration of [`DishRackSequence`], in s.
+pub const DISH_RACK_DURATION: f64 = 8.8;
 
 /// Curated everyday objects from Google Scanned Objects (CC-BY 4.0).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,12 +157,31 @@ pub fn objects_available() -> bool {
         .is_file()
 }
 
+/// Whether `DishRack037` and the scanned ceramic plate are present in `.objects/`.
+pub fn dish_rack_available() -> bool {
+    let dir = objects_dir();
+    dir.join("DishRack037/model.xml").is_file()
+        && dir.join(PLATE_MODEL_DIR).join("model.obj").is_file()
+}
+
+fn quat_x(rad: f64) -> [f64; 4] {
+    [(rad * 0.5).cos(), (rad * 0.5).sin(), 0.0, 0.0]
+}
+
+fn quat_y(rad: f64) -> [f64; 4] {
+    [(rad * 0.5).cos(), 0.0, (rad * 0.5).sin(), 0.0]
+}
+
+fn quat_z(rad: f64) -> [f64; 4] {
+    [(rad * 0.5).cos(), 0.0, 0.0, (rad * 0.5).sin()]
+}
+
 struct ScannedBody<'a> {
     prefix: &'a str,
     body_name: &'a str,
     model_dir: &'a Path,
     pos: [f64; 3],
-    yaw: f64,
+    quat: [f64; 4],
     free_joint: bool,
     total_mass: Option<f64>,
     friction: f64,
@@ -217,7 +242,7 @@ fn add_scanned_body(spec: &mut MjSpec, item: &ScannedBody<'_>) {
     let body = world.add_body();
     body.set_name(item.body_name).unwrap();
     *body.pos_mut() = item.pos;
-    *body.quat_mut() = [(item.yaw * 0.5).cos(), 0.0, 0.0, (item.yaw * 0.5).sin()];
+    *body.quat_mut() = item.quat;
     if item.free_joint {
         let j = body.add_free_joint();
         j.set_name(item.body_name).unwrap();
@@ -269,7 +294,7 @@ pub fn kitchen_hand(config: KitchenConfig) -> Hand {
             body_name: "object",
             model_dir: &root.join(config.object.model_dir()),
             pos: [0.15 + config.offset_xy[0], config.offset_xy[1], 0.001],
-            yaw: config.object.default_yaw(),
+            quat: quat_z(config.object.default_yaw()),
             free_joint: true,
             total_mass: Some(config.mass),
             friction: config.friction,
@@ -284,7 +309,7 @@ pub fn kitchen_hand(config: KitchenConfig) -> Hand {
                 body_name: "serving_tray",
                 model_dir: &root.join("Threshold_Tray_Rectangle_Porcelain"),
                 pos: [0.15, 0.20, 0.0],
-                yaw: std::f64::consts::FRAC_PI_2,
+                quat: quat_z(std::f64::consts::FRAC_PI_2),
                 free_joint: false,
                 total_mass: None,
                 friction: 0.85,
@@ -380,4 +405,333 @@ fn smooth_lerp(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
     let t = t.clamp(0.0, 1.0);
     let s = t * t * (3.0 - 2.0 * t);
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * s)
+}
+
+fn smooth_scalar(a: f64, b: f64, t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    let s = t * t * (3.0 - 2.0 * t);
+    a + (b - a) * s
+}
+
+fn cubic_bezier(p0: [f64; 3], p1: [f64; 3], p2: [f64; 3], p3: [f64; 3], t: f64) -> [f64; 3] {
+    let t = t.clamp(0.0, 1.0);
+    // Smoothstep timing so velocity starts and ends gently at 0.
+    let u = t * t * (3.0 - 2.0 * t);
+    let m = 1.0 - u;
+    let (w0, w1, w2, w3) = (m * m * m, 3.0 * m * m * u, 3.0 * m * u * u, u * u * u);
+    std::array::from_fn(|i| w0 * p0[i] + w1 * p1[i] + w2 * p2[i] + w3 * p3[i])
+}
+
+/// Real 3D-scanned turquoise ceramic salad plate (222 mm diameter, 28.4 mm deep).
+const PLATE_MODEL_DIR: &str = "Room_Essentials_Salad_Plate_Turquoise";
+const PLATE_RADIUS: f64 = 0.111;
+const PLATE_DEPTH: f64 = 0.0284;
+
+/// Configuration for the real RoboCasa wire dish-rack scene.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DishRackConfig {
+    /// Total mass of the plate, in kg.
+    pub mass: f64,
+    /// Sliding friction coefficient of the plate surface.
+    pub friction: f64,
+    /// Place a drying ceramic mug upside-down on the front grid of the rack.
+    pub with_mug: bool,
+}
+
+impl Default for DishRackConfig {
+    fn default() -> Self {
+        Self {
+            mass: 0.24,
+            friction: 0.90,
+            with_mug: true,
+        }
+    }
+}
+
+fn xml_attr<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let needle = format!("{key}=\"");
+    let rest = line.split_once(&needle)?.1;
+    Some(rest.split_once('"')?.0)
+}
+
+fn parse_nums<const N: usize>(s: &str) -> Option<[f64; N]> {
+    let mut vals = s.split_whitespace().map(|p| p.parse::<f64>().ok());
+    let mut out = [0.0; N];
+    for slot in &mut out {
+        *slot = vals.next()??;
+    }
+    Some(out)
+}
+
+/// Loads the real RoboCasa Lightwheel `DishRack037` visual mesh and its exact
+/// per-wire box collision geometry from `model.xml` (skipping the coarse CoACD
+/// fallback hulls that would bridge across the plate slots).
+fn add_dish_rack(spec: &mut MjSpec, model_dir: &Path, pos: [f64; 3]) {
+    let xml_path = model_dir.join("model.xml");
+    assert!(
+        xml_path.is_file(),
+        "{} missing: run scripts/setup-objects.sh first",
+        xml_path.display()
+    );
+
+    let tex = spec.add_texture();
+    tex.set_name("dish_rack_tex").unwrap();
+    tex.set_type(MjtTexture::mjTEXTURE_2D);
+    tex.set_file(
+        model_dir
+            .join("visual/T_DishRack037_BC001.png")
+            .to_str()
+            .unwrap(),
+    );
+
+    let mat = spec.add_material();
+    mat.set_name("dish_rack_mat").unwrap();
+    mat.set_texture(MjtTextureRoleBase::mjTEXROLE_RGB, "dish_rack_tex");
+    mat.set_specular(0.5);
+    mat.set_shininess(0.5);
+
+    let vm = spec.add_mesh();
+    vm.set_name("dish_rack_vis").unwrap();
+    vm.set_file(model_dir.join("visual/DishRack037.obj").to_str().unwrap());
+
+    let world = spec.world_body_mut();
+    let body = world.add_body();
+    body.set_name("dish_rack").unwrap();
+    *body.pos_mut() = pos;
+
+    let vg = body.add_geom();
+    vg.set_type(MjtGeomBase::mjGEOM_MESH);
+    vg.set_meshname("dish_rack_vis");
+    vg.set_material("dish_rack_mat");
+    vg.set_contype(0);
+    vg.set_conaffinity(0);
+    vg.set_group(2);
+
+    let xml = std::fs::read_to_string(&xml_path).expect("could not read DishRack037/model.xml");
+    let mut box_count = 0usize;
+    for line in xml.lines() {
+        if !line.contains("type=\"box\"") {
+            continue;
+        }
+        let Some(p) = xml_attr(line, "pos").and_then(parse_nums::<3>) else {
+            continue;
+        };
+        let Some(s) = xml_attr(line, "size").and_then(parse_nums::<3>) else {
+            continue;
+        };
+        let q = xml_attr(line, "quat")
+            .and_then(parse_nums::<4>)
+            .unwrap_or([1.0, 0.0, 0.0, 0.0]);
+        let g = body.add_geom();
+        g.set_type(MjtGeomBase::mjGEOM_BOX);
+        *g.pos_mut() = p;
+        *g.size_mut() = s;
+        *g.quat_mut() = q;
+        g.set_group(3);
+        g.set_condim(6);
+        *g.friction_mut() = [0.5, 0.01, 0.001];
+        box_count += 1;
+    }
+    assert!(box_count > 100, "unexpected DishRack037/model.xml format");
+}
+
+/// Center `(x, y, z)` of the upright plate standing in `DishRack037`'s center slot.
+fn plate_slot_pose() -> [f64; 3] {
+    // Bottom grid wires sit at z = 0.040 m; back horizontal rail at y = 0.150, z = 0.082.
+    let z_c = 0.041 + PLATE_RADIUS;
+    let dz = z_c - 0.082;
+    let y_c = 0.146 - (PLATE_RADIUS * PLATE_RADIUS - dz * dz).max(0.0).sqrt();
+    // Center slot spans x in [-0.0173, +0.0194] (midpoint +0.001).
+    let x_base = 0.001 - 0.5 * PLATE_DEPTH;
+    [x_base, y_c, z_c]
+}
+
+/// Builds the kitchen counter scene with the real RoboCasa wire dish rack
+/// (`DishRack037`), one upright real 3D-scanned ceramic plate in its center
+/// slot, and an optional drying ceramic mug on the front deck.
+pub fn dish_rack_hand(config: DishRackConfig) -> Hand {
+    let mut spec = MjSpec::from_xml(DISH_RACK_SCENE).expect("could not load the dish-rack scene");
+    let [_, y_c, z_c] = plate_slot_pose();
+    let start_pos = [-0.015, y_c - 0.015, z_c + PLATE_RADIUS + 0.200];
+    let target = spec
+        .body_mut("wrist_target")
+        .expect("the scene has no wrist_target");
+    *target.pos_mut() = start_pos;
+    let start_quat = *target.quat();
+    let mount = spec
+        .body_mut("tetheria_mount")
+        .expect("the scene has no tetheria_mount");
+    mount.add_free_joint();
+    *mount.pos_mut() = start_pos;
+    *mount.quat_mut() = start_quat;
+
+    let root = objects_dir();
+    add_dish_rack(&mut spec, &root.join("DishRack037"), [0.0, 0.0, 0.0]);
+
+    add_scanned_body(
+        &mut spec,
+        &ScannedBody {
+            prefix: "plate",
+            body_name: "object",
+            model_dir: &root.join(PLATE_MODEL_DIR),
+            pos: plate_slot_pose(),
+            quat: quat_y(std::f64::consts::FRAC_PI_2),
+            free_joint: true,
+            total_mass: Some(config.mass),
+            friction: config.friction,
+        },
+    );
+
+    if config.with_mug {
+        // Real ceramic mug resting upside-down on the front drying deck (z_grid = 0.040).
+        add_scanned_body(
+            &mut spec,
+            &ScannedBody {
+                prefix: "mug",
+                body_name: "drying_mug",
+                model_dir: &root.join(ScannedObject::MugWhiteYellow.model_dir()),
+                pos: [-0.095, -0.055, 0.040 + ScannedObject::MugWhiteYellow.height()],
+                quat: quat_x(std::f64::consts::PI),
+                free_joint: false,
+                total_mass: None,
+                friction: 0.7,
+            },
+        );
+    }
+
+    Hand::from_model(
+        spec.compile()
+            .expect("could not compile the dish-rack scene"),
+    )
+}
+
+/// Scripted pick-and-place of an upright plate from `DishRack037` onto the
+/// wooden counter beside it: approach top rim from above, pinch between thumb
+/// and 4 fingers, lift clear of the wire slots, glide in a smooth arc onto the
+/// counter while pitching the plate level, release, and slide out.
+#[derive(Debug, Clone, Copy)]
+pub struct DishRackSequence {
+    start: [f64; 3],
+    grasp: [f64; 3],
+    lift: [f64; 3],
+    arc_ctrl1: [f64; 3],
+    arc_ctrl2: [f64; 3],
+    place: [f64; 3],
+    slide_out: [f64; 3],
+    retract: [f64; 3],
+}
+
+impl DishRackSequence {
+    /// Pitch angle (rad around +Y) at grasp: fingers straight down (`-z`),
+    /// palm facing `+x` (back of plate), thumb opposing on `+x` (front rim).
+    const GRASP_PITCH: f64 = 70.0_f64.to_radians();
+    /// Pitch angle (rad around +Y) at place: holds the plate level right-side
+    /// up on the curled fingers so it sets down flat on the wooden counter.
+    const PLACE_PITCH: f64 = 4.0_f64.to_radians();
+    /// Gentle downward pitch while sliding the fingers cleanly out from
+    /// underneath the resting plate without kicking its rim upward.
+    const RELEASE_PITCH: f64 = 10.0_f64.to_radians();
+
+    /// Computes wrist waypoints for picking the plate out of `DishRack037`.
+    pub fn from_hand(hand: &Hand) -> Self {
+        let [_, y_c, z_c] = plate_slot_pose();
+        let top_z = z_c + PLATE_RADIUS;
+
+        // At GRASP_PITCH, lowering z_m to top_z + 0.062 brings the thumb pad
+        // ~3.5 cm down onto the concave inner rim, directly opposing the index
+        // and middle finger pads on the back face.
+        let grasp = [-0.015, y_c - 0.015, top_z + 0.062];
+        // Lift straight out of the wire slot (~11 cm clears the 98 mm rack).
+        let lift_z = top_z + 0.175;
+        let lift = [grasp[0], grasp[1], lift_z];
+
+        // Clear counter space right next to DishRack037 (rack ends at x = +0.198).
+        // Smooth cubic-Bezier carry-and-place arc from lift to place.
+        let place = [0.235, 0.015, 0.072];
+        let arc_ctrl1 = [0.060, y_c - 0.010, lift_z + 0.035];
+        let arc_ctrl2 = [0.225, 0.015, lift_z - 0.080];
+        // Slide fingers horizontally out from beneath the resting plate, then lift.
+        let slide_out = [0.095, 0.015, 0.076];
+        let retract = [0.095, 0.015, 0.240];
+
+        Self {
+            start: hand.data().mocap_pos()[0],
+            grasp,
+            lift,
+            arc_ctrl1,
+            arc_ctrl2,
+            place,
+            slide_out,
+            retract,
+        }
+    }
+
+    /// Wrist `(position, quaternion)` at time `t`, in s.
+    pub fn wrist_pose(&self, t: f64) -> ([f64; 3], [f64; 4]) {
+        let (pos, pitch) = if t < 0.85 {
+            (smooth_lerp(self.start, self.grasp, t / 0.85), Self::GRASP_PITCH)
+        } else if t < 1.75 {
+            (self.grasp, Self::GRASP_PITCH)
+        } else if t < 2.75 {
+            (
+                smooth_lerp(self.grasp, self.lift, (t - 1.75) / 1.0),
+                Self::GRASP_PITCH,
+            )
+        } else if t < 5.85 {
+            let u = (t - 2.75) / 3.1;
+            (
+                cubic_bezier(self.lift, self.arc_ctrl1, self.arc_ctrl2, self.place, u),
+                smooth_scalar(Self::GRASP_PITCH, Self::PLACE_PITCH, u),
+            )
+        } else if t < 6.45 {
+            (self.place, Self::PLACE_PITCH)
+        } else if t < 7.35 {
+            let u = (t - 6.45) / 0.9;
+            (
+                smooth_lerp(self.place, self.slide_out, u),
+                smooth_scalar(Self::PLACE_PITCH, Self::RELEASE_PITCH, u),
+            )
+        } else {
+            (
+                smooth_lerp(self.slide_out, self.retract, (t - 7.35) / 1.0),
+                Self::RELEASE_PITCH,
+            )
+        };
+        (pos, quat_y(pitch))
+    }
+
+    /// Drives the wrist and servos for `step` and advances `hand` by one step.
+    pub fn step(&self, hand: &mut Hand, step: usize, current_limit: u16) {
+        let dt = hand.timestep();
+        let (pos, quat) = self.wrist_pose(step as f64 * dt);
+        hand.set_wrist(pos, quat);
+
+        if step == 0 {
+            // Abduct thumb into opposition and pre-flex it slightly so thumb
+            // and fingers form an open C-jaw straddling the plate rim.
+            hand.command(0, closing(0, current_limit));
+            hand.command(
+                1,
+                morpheus_servo::Command::Position {
+                    goal: 2700,
+                    speed: 0,
+                    acceleration: 0,
+                    current_limit,
+                },
+            );
+        } else if step == (0.80 / dt).round() as usize {
+            // Bring thumb onto the front face first as a backstop.
+            hand.command(1, closing(1, current_limit));
+            hand.command(2, closing(2, current_limit));
+        } else if step == (0.90 / dt).round() as usize {
+            for c in 3..7 {
+                hand.command(c, closing(c, current_limit));
+            }
+        } else if step == (5.85 / dt).round() as usize {
+            for c in 0..7 {
+                hand.command(c, opening(c, current_limit));
+            }
+        }
+        hand.step();
+    }
 }
