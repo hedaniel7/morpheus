@@ -80,7 +80,7 @@ fn main() {
     // Understand and dream in the background; the window stays responsive.
     // The imagined mug is built only from what the camera saw.
     let imagine = |h: Hypothesis| SimHand::new(dream_world(seen, h.mass, h.friction));
-    let (candidates, hypotheses, rounds) = while_window_waits(&mut window, || {
+    let (hypotheses, rounds) = while_window_waits(&mut window, || {
         let candidates: Vec<Hypothesis> = MASSES
             .iter()
             .flat_map(|&mass| {
@@ -109,7 +109,7 @@ fn main() {
                 dream::describe(&round.params)
             );
         }
-        (candidates, hypotheses, rounds)
+        (hypotheses, rounds)
     });
     let dreamed = rounds.last().expect("at least one round").params;
 
@@ -124,23 +124,25 @@ fn main() {
     }
 
     if let Some(path) = film_path {
-        // Every scene once more, filmed. The simulation is deterministic, so
-        // these are the same grasps the hand tried.
+        // A few representative scenes once more, filmed. The simulation is
+        // deterministic, so these are the same grasps the hand tried: the
+        // first attempt replayed in the worlds that explain it, then each
+        // round's best grasp in those worlds.
         let mut chapters = vec![("awake, attempt 1".to_string(), vec![(World::Awake, start)])];
         chapters.push((
-            "understand".to_string(),
-            candidates
+            "understand: the worlds that explain attempt 1".to_string(),
+            hypotheses
                 .iter()
                 .map(|&h| (World::Imagined(h), start))
                 .collect(),
         ));
         for (i, round) in rounds.iter().enumerate() {
-            let scenes = round
-                .tried
+            let best = round.params;
+            let scenes = hypotheses
                 .iter()
-                .flat_map(|&grasp| hypotheses.iter().map(move |&h| (World::Imagined(h), grasp)))
+                .map(|&h| (World::Imagined(h), best))
                 .collect();
-            chapters.push((format!("dream round {}", i + 1), scenes));
+            chapters.push((format!("dream round {}: its best grasp", i + 1), scenes));
         }
         chapters.push((
             "awake, attempt 2".to_string(),
@@ -211,9 +213,9 @@ enum World {
 const TILE: (usize, usize) = (320, 240);
 const GRID: (usize, usize) = (3, 2);
 
-/// The scenes are filmed at 20 pictures per simulated second; playing 60 per
-/// second shows them three times faster than real time.
-const VIDEO_FPS: usize = 60;
+/// The scenes are filmed at 20 pictures per simulated second, and played at
+/// the same rate: real time.
+const VIDEO_FPS: usize = 20;
 
 /// What is needed to film any scene of the demo again.
 struct Film {
