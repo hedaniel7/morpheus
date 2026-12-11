@@ -9,6 +9,7 @@
 //! [`scene`] puts primitive objects in the palm or on a table; [`objects`]
 //! loads real 3D-scanned household objects onto a kitchen counter.
 
+pub mod depth;
 pub mod objects;
 pub mod scene;
 

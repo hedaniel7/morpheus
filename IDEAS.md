@@ -124,3 +124,25 @@ Ideas we looked at and put aside, so we don't rediscover them every week:
 - Simulator showdowns (Drake vs MuJoCo) and benchmarks as the goal itself.
 - A hand-engineered search over contact modes. We prefer something learned.
 - Squeezing to a target force as a goal on its own. Too small.
+
+## References
+
+Short offline notes on key papers so any contributor or agent can read the
+relevant facts without fetching PDFs. Full PDF copies can be kept locally in
+`.papers/` (gitignored).
+
+- **Aero Hand Open** — Wang et al., *Aero Hand Open: A Simulation-Ready
+  Tendon-Driven Hand for Dexterous Manipulation Learning*, Chestnut Robotics
+  ([arXiv:2608.28578](https://arxiv.org/abs/2608.28578),
+  [repo](https://github.com/chestnut-robotics/aero-hand-open), 2026).
+  - Ships the MuJoCo model via MuJoCo Menagerie (16 hinge joints, 20 spatial
+    tendons, 7 actuators), an identified bidirectional actuation map (including
+    3-way thumb coupling), and a MuJoCo Playground + Brax PPO environment.
+  - Confirms hardware figures: 7× HLS3606M servos (0.59 N·m stall on 9.0 mm
+    spool → ~66 N max cable tension, 680 N Kevlar/Vectran cable), ESP32-S3,
+    20 ms hardware sampling period in their RL loop.
+  - Transfers in-hand rotation of a 50 mm, 69.2 g cube zero-shot from sim to
+    real without fine-tuning or state estimation.
+  - Relevant to Morpheus: **servo current is never used as an input** (and
+    torque/energy reward terms were weighted zero), so proprioceptive current
+    sensing on this hand is genuinely unexplored in the upstream release.
