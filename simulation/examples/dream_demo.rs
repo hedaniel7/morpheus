@@ -2,6 +2,9 @@
 //! it does not know, works out what the mug might be, practises in imagined
 //! worlds, and tries again.
 //!
+//! The imagined worlds know only what the depth camera saw: a cylinder of
+//! the measured position and size, without the handle.
+//!
 //! ```sh
 //! cargo run --release --example dream_demo                 # 1.5 kg, friction 0.3
 //! cargo run --release --example dream_demo -- --view       # watch both wake attempts
@@ -11,6 +14,7 @@
 use morpheus_control::dream::{self, Hypothesis};
 use morpheus_control::signals::ForceModel;
 use morpheus_control::skill::{self, Attempt, PickParams};
+use morpheus_simulation::depth::{dream_world, estimate_object};
 use morpheus_simulation::scene::{PickObject, pick_hand_with};
 use morpheus_simulation::sim_hand::SimHand;
 
@@ -48,11 +52,24 @@ fn main() {
     let start = PickParams::default();
     let baseline = skill::calibrate(&mut mug(0.2, 0.8), start.current_limit, [-0.1, 0.0, 0.0]);
 
-    println!("Awake, attempt 1 (hidden mug: {mass} kg, friction {friction})");
+    // Look before touching: the depth camera measures where the mug is and
+    // how big it is. Mass and friction stay unknown.
+    let seen =
+        estimate_object(mug(mass, friction).sim_mut(), "pick").expect("the camera sees the mug");
+    println!(
+        "Look: a cylinder at ({:.3}, {:.3}) m, radius {:.1} mm, height {:.1} mm",
+        seen.center[0],
+        seen.center[1],
+        seen.radius * 1000.0,
+        seen.height * 1000.0
+    );
+
+    println!("\nAwake, attempt 1 (hidden mug: {mass} kg, friction {friction})");
     let first = attempt(&mut wake(), &start, &baseline);
 
-    // Understand: which mugs would have failed the same way?
-    let imagine = |h: Hypothesis| mug(h.mass, h.friction);
+    // Understand: which mugs would have failed the same way? The imagined
+    // mug is built only from what the camera saw.
+    let imagine = |h: Hypothesis| SimHand::new(dream_world(seen, h.mass, h.friction));
     let candidates: Vec<Hypothesis> = MASSES
         .iter()
         .flat_map(|&mass| {
