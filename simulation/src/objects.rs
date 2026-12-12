@@ -119,6 +119,8 @@ pub struct KitchenConfig {
     pub friction: f64,
     /// Initial `(x, y)` shift of the object on the counter, in m.
     pub offset_xy: [f64; 2],
+    /// Optional custom yaw rotation around `+z` in rad (`None` uses `object.default_yaw()`).
+    pub yaw_rad: Option<f64>,
     /// Place the scanned porcelain serving tray at `y = +0.20 m` as the target.
     pub with_tray: bool,
 }
@@ -130,6 +132,7 @@ impl KitchenConfig {
             mass: object.default_mass(),
             friction: 0.85,
             offset_xy: [0.0, 0.0],
+            yaw_rad: None,
             with_tray: true,
         }
     }
@@ -299,7 +302,7 @@ pub fn kitchen_hand(config: KitchenConfig) -> Hand {
             body_name: "object",
             model_dir: &root.join(config.object.model_dir()),
             pos: [0.15 + config.offset_xy[0], config.offset_xy[1], 0.001],
-            quat: quat_z(config.object.default_yaw()),
+            quat: quat_z(config.yaw_rad.unwrap_or_else(|| config.object.default_yaw())),
             free_joint: true,
             total_mass: Some(config.mass),
             friction: config.friction,
