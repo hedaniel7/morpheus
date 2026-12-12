@@ -449,12 +449,156 @@ pub fn run_attempt(
     }
 }
 
+/// Picks one depth-detected object with `raw_params`, lifts it over neighboring
+/// clutter, sets it gently onto `place_xy` (at floor height `place_floor_z`),
+/// releases, and retracts upward — all inside one continuous [`Hand`] session.
+///
+/// Calls `on_step(hand, step)` after every physics step so callers can record
+/// continuous video across multiple sequential objects without duplicating logic.
+pub fn pick_and_place_step(
+    hand: &mut Hand,
+    estimate: DepthEstimate,
+    raw_params: SkillParams,
+    place_xy: [f64; 2],
+    place_floor_z: f64,
+    mut on_step: impl FnMut(&mut Hand, usize),
+) {
+    let params = raw_params.clamped();
+    let dt = hand.timestep();
+    let start_pos = hand.data().mocap_pos()[0];
+
+    let mut base_grasp = grasp_wrist_pos(estimate, params);
+    // Cap grasp height at 105 mm so tall hourglass jars are gripped at their stable waist.
+    base_grasp[2] = base_grasp[2].min(0.105);
+    let mut grasp_pos = base_grasp;
+    if estimate.height > 0.14 {
+        grasp_pos[1] -= 0.010;
+    }
+    let lift_z = (base_grasp[2] + 0.16).max(0.32);
+
+    // Pre-grasp clearance: tilted palm grasps (short tapered cups) glide diagonally
+    // down from (-Y, +Z) to clear the rim cleanly without poking from -X;
+    // level grasps clear 14 cm back in -X so fingertips stay past tall jar lids.
+    let (pre_high, pre_grasp) = if params.palm_tilt_deg > 5.0 {
+        grasp_pos[1] += 0.012;
+        grasp_pos[2] = (grasp_pos[2] - 0.006).max(0.052);
+        (
+            [grasp_pos[0], grasp_pos[1] - 0.07, lift_z],
+            [grasp_pos[0], grasp_pos[1] - 0.07, grasp_pos[2] + 0.04],
+        )
+    } else {
+        (
+            [grasp_pos[0] - 0.14, grasp_pos[1] - 0.02, lift_z],
+            [grasp_pos[0] - 0.14, grasp_pos[1] - 0.02, grasp_pos[2]],
+        )
+    };
+    let lift_pos = [grasp_pos[0], grasp_pos[1], lift_z];
+
+    let dx = place_xy[0] - estimate.center[0];
+    let dy = place_xy[1] - estimate.center[1];
+    let over_place = [base_grasp[0] + dx, base_grasp[1] + dy, lift_z];
+    let place_pos = [
+        over_place[0],
+        over_place[1],
+        base_grasp[2] + place_floor_z + 0.008,
+    ];
+    // Clean release purely from depth height (zero ground truth):
+    // - Tall jars (> 14 cm) have an overhanging lid -> slide -X out of the waist first.
+    // - Shorter hollow vessels (<= 14 cm) -> lift +Z/-Y out of the open rim first.
+    let pull_back = if estimate.height > 0.14 {
+        [place_pos[0] - 0.095, place_pos[1], place_pos[2] + 0.012]
+    } else {
+        [place_pos[0], place_pos[1] - 0.04, place_pos[2] + 0.09]
+    };
+    let retract_pos = [pull_back[0], pull_back[1], 0.34];
+
+    let grasp_quat = wrist_quat(params.palm_tilt_deg, params.wrist_pitch_deg);
+    let place_quat = wrist_quat(0.0, params.wrist_pitch_deg);
+
+    // Phase timings (7.6 s total per object):
+    // 0.0..0.6  transit high to pre_high (clears all clutter)
+    // 0.6..1.1  lower clear of object to pre_grasp
+    // 1.1..1.9  glide smoothly into grasp_pos
+    // 1.9..2.8  close fingers + thumb
+    // 2.8..3.6  lift straight up clear of clutter
+    // 3.6..4.9  carry over serving tray slot (level palm tilt smoothly)
+    // 4.9..5.8  lower gently onto tray floor
+    // 5.8..6.4  open fingers & thumb flexion (keep ch 0 abducted)
+    // 6.4..7.0  pull clear of placed object's rim/lid
+    // 7.0..7.6  retract straight up
+    let total_steps = (7.6 / dt).round() as usize;
+    let step_close = (1.9 / dt).round() as usize;
+    let step_thumb = ((1.9 + params.thumb_delay_s) / dt).round() as usize;
+    let step_release = (5.8 / dt).round() as usize;
+
+    for step in 0..total_steps {
+        let t = step as f64 * dt;
+        let (pos, quat) = if t < 0.6 {
+            let u = smoothstep(t / 0.6);
+            (
+                lerp3(start_pos, pre_high, u),
+                wrist_quat(params.palm_tilt_deg * u, params.wrist_pitch_deg * u),
+            )
+        } else if t < 1.1 {
+            let u = smoothstep((t - 0.6) / 0.5);
+            (lerp3(pre_high, pre_grasp, u), grasp_quat)
+        } else if t < 1.9 {
+            let u = smoothstep((t - 1.1) / 0.8);
+            (lerp3(pre_grasp, grasp_pos, u), grasp_quat)
+        } else if t < 2.8 {
+            (grasp_pos, grasp_quat)
+        } else if t < 3.6 {
+            let u = smoothstep((t - 2.8) / 0.8);
+            (lerp3(grasp_pos, lift_pos, u), grasp_quat)
+        } else if t < 4.9 {
+            let u = smoothstep((t - 3.6) / 1.3);
+            (
+                lerp3(lift_pos, over_place, u),
+                wrist_quat(params.palm_tilt_deg * (1.0 - u), params.wrist_pitch_deg),
+            )
+        } else if t < 5.8 {
+            let u = smoothstep((t - 4.9) / 0.9);
+            (lerp3(over_place, place_pos, u), place_quat)
+        } else if t < 6.4 {
+            (place_pos, place_quat)
+        } else if t < 7.0 {
+            let u = smoothstep((t - 6.4) / 0.6);
+            (lerp3(place_pos, pull_back, u), place_quat)
+        } else {
+            let u = smoothstep((t - 7.0) / 0.6);
+            (lerp3(pull_back, retract_pos, u), place_quat)
+        };
+        hand.set_wrist(pos, quat);
+
+        if step == 0 {
+            hand.command(0, closing(0, params.current_limit));
+            for c in 1..7 {
+                hand.command(c, opening(c, params.current_limit));
+            }
+        }
+        if step == step_close {
+            for c in 3..7 {
+                hand.command(c, closing(c, params.current_limit));
+            }
+        }
+        if step == step_thumb {
+            hand.command(1, closing(1, params.current_limit));
+            hand.command(2, closing(2, params.current_limit));
+        }
+        if step == step_release {
+            for c in 1..7 {
+                hand.command(c, opening(c, params.current_limit));
+            }
+        }
+
+        hand.step();
+        on_step(hand, step);
+    }
+}
+
 /// Computes the wrist grasp target purely from `DepthEstimate` and `SkillParams`.
 fn grasp_wrist_pos(est: DepthEstimate, params: SkillParams) -> [f64; 3] {
     if params.wrist_pitch_deg > 1.0 {
-        // Top-down rim pinch (`quat_y(70 deg)`): measured link offsets from `tetheria_mount`
-        // are index/middle = (+78 mm, -15 mm, -140 mm) and pre-flexed thumb = (+93 mm, +2 mm, -89 mm).
-        // Aiming behind the -X rim straddles the rim wall between fingers (outside) and thumb (inside).
         // Top-down rim pinch (`quat_y(pitch)` with C-jaw thumb):
         // fingers drop outside the -X rim while thumb drops inside the hollow rim.
         let grasp_x = est.center[0] - 0.025 + params.radial_offset_m;

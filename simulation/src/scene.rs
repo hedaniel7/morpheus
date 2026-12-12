@@ -442,21 +442,32 @@ pub struct Contact {
 }
 
 impl Hand {
+    /// Position of a named body's centre, in m. `None` if absent.
+    pub fn body_position(&self, name: &str) -> Option<[f64; 3]> {
+        let data = self.data();
+        let body = data.model().name_to_id(MjtObjBase::mjOBJ_BODY, name)?;
+        Some(data.xpos()[body])
+    }
+
+    /// Angle between a named body's local +z axis and world +z, in degrees.
+    /// `0` means upright, `90` means lying on its side.
+    pub fn body_tilt_deg(&self, name: &str) -> Option<f64> {
+        let data = self.data();
+        let body = data.model().name_to_id(MjtObjBase::mjOBJ_BODY, name)?;
+        let r22 = data.xmat()[body][8].clamp(-1.0, 1.0);
+        Some(r22.acos().to_degrees())
+    }
+
     /// Position of the object's centre, in m. `None` if the scene has no
     /// object.
     pub fn object_position(&self) -> Option<[f64; 3]> {
-        let data = self.data();
-        let body = data.model().name_to_id(MjtObjBase::mjOBJ_BODY, "object")?;
-        Some(data.xpos()[body])
+        self.body_position("object")
     }
 
     /// Angle between the object's local +z axis and world +z, in degrees.
     /// `0` means upright, `90` means lying on its side.
     pub fn object_tilt_deg(&self) -> Option<f64> {
-        let data = self.data();
-        let body = data.model().name_to_id(MjtObjBase::mjOBJ_BODY, "object")?;
-        let r22 = data.xmat()[body][8].clamp(-1.0, 1.0);
-        Some(r22.acos().to_degrees())
+        self.body_tilt_deg("object")
     }
 
     /// What touches the object, one entry per body of the hand. Empty if

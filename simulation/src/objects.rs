@@ -331,6 +331,100 @@ pub fn kitchen_hand(config: KitchenConfig) -> Hand {
     Hand::from_model(spec.compile().expect("could not compile the kitchen scene"))
 }
 
+/// One free-body scanned item on the cluttered multi-object kitchen counter.
+#[derive(Debug, Clone, Copy)]
+pub struct ClutterItem {
+    /// Which real 3D-scanned object to place.
+    pub object: ScannedObject,
+    /// Counter `(x, y)` position in meters.
+    pub xy: [f64; 2],
+    /// Mass in kg.
+    pub mass: f64,
+    /// Sliding friction coefficient.
+    pub friction: f64,
+}
+
+/// Default 3-object cluttered kitchen counter: CoffeeJar, MugWhiteYellow, and Cup
+/// arranged with clean depth sightlines beside the porcelain serving tray.
+pub fn default_clutter() -> [ClutterItem; 3] {
+    [
+        ClutterItem {
+            object: ScannedObject::CoffeeJar,
+            xy: [0.06, -0.04],
+            mass: 0.35,
+            friction: 0.85,
+        },
+        ClutterItem {
+            object: ScannedObject::MugWhiteYellow,
+            xy: [0.24, -0.06],
+            mass: 0.45,
+            friction: 0.45,
+        },
+        ClutterItem {
+            object: ScannedObject::Cup,
+            xy: [0.16, 0.06],
+            mass: 0.25,
+            friction: 0.55,
+        },
+    ]
+}
+
+/// Builds a cluttered kitchen counter scene with multiple real 3D-scanned free-body
+/// objects (`object_0`, `object_1`, ...) and the porcelain serving tray at `[0.18, 0.25, 0.0]`.
+pub fn cluttered_kitchen_hand(items: &[ClutterItem]) -> Hand {
+    let mut spec = MjSpec::from_xml(KITCHEN_SCENE).expect("could not load the kitchen scene");
+    let start_pos = [-0.08, -0.12, 0.26];
+    let target = spec
+        .body_mut("wrist_target")
+        .expect("the scene has no wrist_target");
+    *target.pos_mut() = start_pos;
+    let start_quat = *target.quat();
+    let mount = spec
+        .body_mut("tetheria_mount")
+        .expect("the scene has no tetheria_mount");
+    mount.add_free_joint();
+    *mount.pos_mut() = start_pos;
+    *mount.quat_mut() = start_quat;
+
+    let root = objects_dir();
+    for (i, item) in items.iter().enumerate() {
+        let prefix = format!("obj{i}");
+        let body_name = format!("object_{i}");
+        add_scanned_body(
+            &mut spec,
+            &ScannedBody {
+                prefix: &prefix,
+                body_name: &body_name,
+                model_dir: &root.join(item.object.model_dir()),
+                pos: [item.xy[0], item.xy[1], 0.001],
+                quat: quat_z(item.object.default_yaw()),
+                free_joint: true,
+                total_mass: Some(item.mass),
+                friction: item.friction,
+            },
+        );
+    }
+
+    add_scanned_body(
+        &mut spec,
+        &ScannedBody {
+            prefix: "tray",
+            body_name: "serving_tray",
+            model_dir: &root.join("Threshold_Tray_Rectangle_Porcelain"),
+            pos: [0.18, 0.25, 0.0],
+            quat: quat_z(std::f64::consts::FRAC_PI_2),
+            free_joint: false,
+            total_mass: None,
+            friction: 0.85,
+        },
+    );
+
+    Hand::from_model(
+        spec.compile()
+            .expect("could not compile the cluttered kitchen scene"),
+    )
+}
+
 /// Scripted approach, grasp, lift, carry onto the porcelain tray, place and
 /// release for [`kitchen_hand`].
 #[derive(Debug, Clone, Copy)]

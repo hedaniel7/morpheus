@@ -1,10 +1,14 @@
 //! Integration tests for picking real 3D-scanned household objects onto the
 //! porcelain serving tray. Requires `scripts/setup-objects.sh`.
 
+use std::path::Path;
+
+use morpheus_simulation::depth::segment_objects;
 use morpheus_simulation::objects::{
-    KITCHEN_DURATION, KitchenConfig, KitchenSequence, ScannedObject, kitchen_hand,
-    objects_available,
+    KITCHEN_DURATION, KitchenConfig, KitchenSequence, ScannedObject, cluttered_kitchen_hand,
+    default_clutter, kitchen_hand, objects_available,
 };
+use morpheus_simulation::wake_sleep::{ProfileStore, pick_and_place_step};
 
 struct KitchenOutcome {
     start: [f64; 3],
@@ -90,6 +94,56 @@ fn scanned_household_objects_lift_carry_and_place_on_tray() {
             "{object:?} tipped or missed tray: placed={:?} tilt={:.1} deg",
             out.placed,
             out.tilt_deg
+        );
+    }
+}
+
+#[test]
+fn cluttered_counter_segments_and_tidies_all_three_objects_onto_tray() {
+    if !objects_available() {
+        eprintln!("skipping cluttered-counter test: run scripts/setup-objects.sh first");
+        return;
+    }
+
+    let items = default_clutter();
+    let mut hand = cluttered_kitchen_hand(&items);
+    for _ in 0..100 {
+        hand.step();
+    }
+
+    // Pure depth segmentation (zero ground truth) must find all 3 counter objects.
+    let detected = segment_objects(&mut hand, "kitchen");
+    assert_eq!(
+        detected.len(),
+        3,
+        "expected depth camera to segment 3 distinct objects, got {}",
+        detected.len()
+    );
+
+    let profiles_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("profiles/learned_profiles.json");
+    let store = ProfileStore::load(&profiles_path);
+    let tray_slots = [[0.295, 0.255], [0.160, 0.250], [0.090, 0.172]];
+
+    for (idx, &est) in detected.iter().enumerate() {
+        let (profile, _) = store
+            .match_shape(est, 0.40)
+            .expect("each segmented counter object should match a learned profile");
+        let mut params = profile.params;
+        params.current_limit = params.current_limit.max(750);
+        pick_and_place_step(&mut hand, est, params, tray_slots[idx], 0.014, |_, _| {});
+    }
+
+    for (i, item) in items.iter().enumerate() {
+        let name = format!("object_{i}");
+        let pos = hand.body_position(&name).unwrap();
+        let tilt = hand.body_tilt_deg(&name).unwrap();
+        assert!(
+            pos[1] > 0.16 && pos[1] < 0.34 && pos[0] > 0.02 && pos[0] < 0.34 && tilt < 20.0,
+            "{:?} ({name}) was not tidied upright onto the tray: pos={pos:?} tilt={tilt:.1} deg",
+            item.object
         );
     }
 }

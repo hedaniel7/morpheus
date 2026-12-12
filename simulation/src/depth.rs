@@ -22,6 +22,16 @@ const WORKSPACE_X: [f64; 2] = [0.02, 0.30];
 const WORKSPACE_Y: [f64; 2] = [-0.14, 0.11];
 const WORKSPACE_Z: [f64; 2] = [0.010, 0.45];
 
+/// Wider counter workspace used for multi-object clutter segmentation
+/// (still cleanly excludes the serving tray placed at y >= 0.165).
+const CLUTTER_X: [f64; 2] = [-0.04, 0.36];
+const CLUTTER_Y: [f64; 2] = [-0.18, 0.13];
+
+/// Two depth points closer than this in XY belong to the same object cluster.
+const CLUSTER_RADIUS: f64 = 0.032;
+/// Minimum depth points for a valid clustered object.
+const MIN_CLUSTER_POINTS: usize = 40;
+
 /// Exclusion radii around robot links (standard self-filtering from joint
 /// encoders — never uses object ground truth). The wrist mount block is wider
 /// than the finger links so it gets a slightly larger sphere.
@@ -44,6 +54,15 @@ pub struct DepthEstimate {
 /// Renders one depth frame from `camera_name` and unprojects all visible object
 /// points inside the workspace into 3D world coordinates.
 pub fn object_point_cloud(hand: &mut Hand, camera_name: &str) -> Vec<[f64; 3]> {
+    point_cloud_in_box(hand, camera_name, WORKSPACE_X, WORKSPACE_Y)
+}
+
+fn point_cloud_in_box(
+    hand: &mut Hand,
+    camera_name: &str,
+    x_bounds: [f64; 2],
+    y_bounds: [f64; 2],
+) -> Vec<[f64; 3]> {
     let model = hand.data().model();
     let cam_id = model
         .name_to_id(MjtObjBase::mjOBJ_CAMERA, camera_name)
@@ -52,7 +71,7 @@ pub fn object_point_cloud(hand: &mut Hand, camera_name: &str) -> Vec<[f64; 3]> {
     let mut renderer = MjRenderer::builder()
         .width(WIDTH)
         .height(HEIGHT)
-        .num_visual_internal_geom(500)
+        .num_visual_internal_geom(800)
         .rgb(false)
         .depth(true)
         .camera(MjvCamera::new_fixed(cam_id))
@@ -99,7 +118,7 @@ pub fn object_point_cloud(hand: &mut Hand, camera_name: &str) -> Vec<[f64; 3]> {
                 cam_pos[2] + cam_mat[6] * x_cam + cam_mat[7] * y_cam + cam_mat[8] * z_cam,
             ];
 
-            if in_workspace(world) && !near_hand(world, &hand_links) {
+            if in_box(world, x_bounds, y_bounds) && !near_hand(world, &hand_links) {
                 points.push(world);
             }
         }
@@ -118,6 +137,62 @@ pub fn estimate_object(hand: &mut Hand, camera_name: &str) -> Option<DepthEstima
     let cam_pos = hand.data().cam_xpos()[cam_id];
     let points = object_point_cloud(hand, camera_name);
     fit_cylinder(&points, cam_pos)
+}
+
+/// Segments multiple distinct objects on the cluttered counter purely from one
+/// depth frame (XY connected-components clustering -> [`fit_cylinder`] per cluster).
+///
+/// Returned estimates are sorted nearest-to-wrist first (`center[0] + center[1]`),
+/// so picking in order avoids sweeping the wrist through unpicked neighbors.
+pub fn segment_objects(hand: &mut Hand, camera_name: &str) -> Vec<DepthEstimate> {
+    let cam_id = hand
+        .data()
+        .model()
+        .name_to_id(MjtObjBase::mjOBJ_CAMERA, camera_name)
+        .unwrap_or_else(|| panic!("scene has no camera named '{camera_name}'"));
+    let cam_pos = hand.data().cam_xpos()[cam_id];
+    let points = point_cloud_in_box(hand, camera_name, CLUTTER_X, CLUTTER_Y);
+
+    let r2 = CLUSTER_RADIUS * CLUSTER_RADIUS;
+    let mut visited = vec![false; points.len()];
+    let mut estimates = Vec::new();
+    let mut queue = Vec::new();
+    let mut cluster = Vec::new();
+
+    for seed in 0..points.len() {
+        if visited[seed] {
+            continue;
+        }
+        visited[seed] = true;
+        queue.clear();
+        cluster.clear();
+        queue.push(seed);
+        let mut head = 0;
+        while head < queue.len() {
+            let i = queue[head];
+            head += 1;
+            let p = points[i];
+            cluster.push(p);
+            for (j, &q) in points.iter().enumerate() {
+                if !visited[j] {
+                    let dx = p[0] - q[0];
+                    let dy = p[1] - q[1];
+                    if dx * dx + dy * dy <= r2 {
+                        visited[j] = true;
+                        queue.push(j);
+                    }
+                }
+            }
+        }
+        if cluster.len() >= MIN_CLUSTER_POINTS
+            && let Some(est) = fit_cylinder(&cluster, cam_pos)
+        {
+            estimates.push(est);
+        }
+    }
+
+    estimates.sort_by(|a, b| (a.center[0] + a.center[1]).total_cmp(&(b.center[0] + b.center[1])));
+    estimates
 }
 
 /// Fits a vertical upright cylinder resting on the table (`z = 0`) to a partial
@@ -227,9 +302,9 @@ fn percentile(vals: &mut [f64], q: f64) -> f64 {
     vals[idx]
 }
 
-fn in_workspace(p: [f64; 3]) -> bool {
-    (WORKSPACE_X[0]..=WORKSPACE_X[1]).contains(&p[0])
-        && (WORKSPACE_Y[0]..=WORKSPACE_Y[1]).contains(&p[1])
+fn in_box(p: [f64; 3], x_bounds: [f64; 2], y_bounds: [f64; 2]) -> bool {
+    (x_bounds[0]..=x_bounds[1]).contains(&p[0])
+        && (y_bounds[0]..=y_bounds[1]).contains(&p[1])
         && (WORKSPACE_Z[0]..=WORKSPACE_Z[1]).contains(&p[2])
 }
 
