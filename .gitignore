@@ -4,3 +4,6 @@ MUJOCO_LOG.TXT
 /.objects
 /.papers
 /.demos
+/.rebot
+/python/.venv
+__pycache__/

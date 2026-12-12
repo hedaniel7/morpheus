@@ -1,0 +1,13 @@
+[project]
+name = "morpheus"
+version = "0.1.0"
+description = "Aero Hand Open on a reBot arm, in MuJoCo and Drake"
+requires-python = ">=3.10"
+dependencies = ["mujoco>=3.3", "numpy"]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
