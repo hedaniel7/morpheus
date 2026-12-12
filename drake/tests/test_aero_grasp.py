@@ -128,13 +128,24 @@ def test_drake_mcp_backend_seven_tools_without_ground_truth():
     assert abs(z_m) < 0.02, f"expected table surface near z=0, got {hit}"
 
     assert "thumb_abd" in sess.thumb_across()
-    # Approach behind then move into grasp pocket around cylinder, then verify proprioceptive contact.
-    pre = sess.move_hand(0.36, 0.0, 0.12, pitch_deg=15.0, seconds=0.6)
+    # Use the -45 deg roll thumb-backstop descent discovered by Blind Operator 1B.
+    pre = sess.move_hand(0.44, -0.045, 0.17, pitch_deg=25.0, roll_deg=-45.0, seconds=0.6)
     assert pre.startswith("reached within"), f"pre-grasp failed: {pre}"
-    moved = sess.move_hand(0.45, 0.0, 0.09, pitch_deg=15.0, seconds=0.6)
+    moved = sess.move_hand(0.44, -0.045, 0.088, pitch_deg=25.0, roll_deg=-45.0, seconds=0.6)
     assert moved.startswith("reached within"), f"move_hand failed: {moved}"
-    closed = sess.close_hand(current_limit=550.0)
+    closed = sess.close_hand(current_limit=750.0)
     assert "of 4 fingers stopped on something" in closed
     assert not closed.startswith("0 of 4"), f"expected finger contact on cylinder, got: {closed}"
     assert "index" in sess.open_hand()
     assert sess.reset() == "reset"
+
+
+def test_scanned_ramekin_loads_with_hydroelastic_and_depth():
+    """Verifies the 3D-scanned 43 mm porcelain ramekin loads cleanly in DrakeRobotSession."""
+    _require_assets()
+    sess = DrakeRobotSession(object_kind="ramekin", object_xy=(0.43, 0.01))
+    jpeg, report = sess.look()
+    assert jpeg[:2] == b"\xff\xd8" and len(jpeg) > 5_000
+    assert "index" in report
+    hit = sess.pixel_to_table(320, 360)
+    assert hit.startswith("x "), f"expected valid RGB-D hit on table, got: {hit}"

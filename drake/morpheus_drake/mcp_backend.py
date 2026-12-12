@@ -9,6 +9,8 @@ real `RgbdSensor` depth buffer; hand feedback reports servo positions & currents
 from __future__ import annotations
 
 import io
+import subprocess
+from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -49,7 +51,7 @@ from .grasp_scene import (
     solve_pose_ik,
 )
 from .rebot_arm import ARM_JOINTS, EFFORT_LIMITS_NM, add_rebot_arm
-from .scene import _look_at_pose, add_table_and_mug
+from .scene import _look_at_pose, add_table_and_mug, add_table_and_ramekin
 
 WIDTH, HEIGHT, GRID = 640, 480, 80
 # Grasp pocket center expressed in `ee_flange` coordinates.
@@ -134,9 +136,26 @@ class _InteractiveArmController(LeafSystem):
 class DrakeRobotSession:
     """Interactive Drake hydroelastic session exposing the 7 shared MCP robot tools."""
 
-    def __init__(self, object_kind: str = "cylinder", object_xy: tuple[float, float] = (0.45, 0.0)):
+    def __init__(
+        self,
+        object_kind: str = "cylinder",
+        object_xy: tuple[float, float] = (0.45, 0.0),
+        mass: float | None = None,
+        friction: float | None = None,
+        record: bool = False,
+        label: str = "",
+    ):
         self._object_kind = object_kind
         self._object_xy = object_xy
+        self._mass = mass
+        self._friction = friction
+        self._record = record
+        self._label = label or f"DRAKE LIVE LLM ({object_kind})"
+        self._frames: list[np.ndarray] = []
+        self._hud_action = "READY"
+        self._attempt = 1
+        self._max_pen_mm = 0.0
+        self._last_current_limit = 0.0
         # Kinematics-only plant for fast 6-DOF IK queries.
         self._kin_plant = MultibodyPlant(time_step=0.002)
         self._kin_arm, self._kin_flange = add_rebot_arm(self._kin_plant, payload_kg=0.0)
@@ -154,12 +173,26 @@ class DrakeRobotSession:
         enable_rigid_hydroelastic_on_hand(plant, sg, hand_model)
         if self._object_kind == "cylinder":
             obj_model, obj_pose = add_hydroelastic_table_and_cylinder(
-                plant, xy=self._object_xy, hydroelastic_modulus=3.0e7
+                plant,
+                xy=self._object_xy,
+                mass=0.30 if self._mass is None else self._mass,
+                friction=0.50 if self._friction is None else self._friction,
+                hydroelastic_modulus=3.0e7,
             )
         elif self._object_kind == "mug":
             obj_model, obj_pose = add_table_and_mug(
                 plant,
                 mug_xy=(self._object_xy[0] + 0.017, self._object_xy[1] + 0.004),
+                mass=0.35 if self._mass is None else self._mass,
+                friction=0.60 if self._friction is None else self._friction,
+                hydroelastic_modulus=3.0e7,
+            )
+        elif self._object_kind == "ramekin":
+            obj_model, obj_pose = add_table_and_ramekin(
+                plant,
+                xy=self._object_xy,
+                mass=0.18 if self._mass is None else self._mass,
+                friction=0.55 if self._friction is None else self._friction,
                 hydroelastic_modulus=3.0e7,
             )
         else:
@@ -211,6 +244,7 @@ class DrakeRobotSession:
         self._hand_model = hand_model
         self._obj_model = obj_model
         self._obj_pose = obj_pose
+        self._obj_start_z = float(obj_pose.translation()[2])
         self._flange_frame = flange_frame
         self._arm_ctrl = arm_ctrl
         self._hand_cmd = hand_cmd
@@ -219,9 +253,96 @@ class DrakeRobotSession:
         self._ctx = ctx
         self._plant_ctx = plant_ctx
         self._last_cmd = np.array([0.0, 0.0, 0.0])
+        if self._record:
+            self._capture_frame()
+
+    def _measure_penetration_mm(self) -> float:
+        inspector = self._sg.model_inspector()
+        sg_ctx = self._sg.GetMyContextFromRoot(self._ctx)
+        query_obj = self._sg.get_query_output_port().Eval(sg_ctx)
+        pen_mm = 0.0
+        for p in query_obj.ComputePointPairPenetration():
+            bA = self._plant.GetBodyFromFrameId(inspector.GetFrameId(p.id_A)).name()
+            bB = self._plant.GetBodyFromFrameId(inspector.GetFrameId(p.id_B)).name()
+            if "mug_body" in (bA, bB):
+                other = bB if bA == "mug_body" else bA
+                if other != "world":
+                    pen_mm = max(pen_mm, float(p.depth * 1000.0))
+        self._max_pen_mm = max(self._max_pen_mm, pen_mm)
+        return pen_mm
+
+    def _capture_frame(self) -> None:
+        rgba = self._cam.color_image_output_port().Eval(
+            self._cam.GetMyContextFromRoot(self._ctx)
+        ).data
+        rgb = np.array(rgba[:, :, :3], dtype=np.uint8)
+        pen = self._measure_penetration_mm()
+        mug_body = self._plant.GetBodyByName("mug_body", self._obj_model)
+        X_WM = self._plant.EvalBodyPoseInWorld(self._plant_ctx, mug_body)
+        lift_cm = float((X_WM.translation()[2] - self._obj_start_z) * 100.0)
+        tilt_deg = float(np.rad2deg(np.arccos(np.clip(X_WM.rotation().matrix()[2, 2], -1.0, 1.0))))
+
+        bar_h = 54
+        h, w, _ = rgb.shape
+        canvas = Image.new("RGB", (w, h + bar_h), (18, 22, 30))
+        canvas.paste(Image.fromarray(rgb), (0, bar_h))
+        draw = ImageDraw.Draw(canvas)
+        ok_color = (46, 204, 113) if self._max_pen_mm < 3.0 else (231, 76, 60)
+        draw.rectangle([0, 0, w, 4], fill=ok_color)
+        draw.text(
+            (10, 9),
+            f"{self._label}  |  ATTEMPT {self._attempt}  |  CMD: {self._hud_action[:46]}",
+            fill=(235, 240, 248),
+        )
+        draw.text(
+            (10, 29),
+            f"t={self._ctx.get_time():4.1f}s   LIFT {lift_cm:+5.1f} cm   TILT {tilt_deg:4.1f} deg   "
+            f"PEN {pen:4.2f} mm (MAX {self._max_pen_mm:4.2f} mm)",
+            fill=(145, 225, 175) if self._max_pen_mm < 3.0 else (255, 145, 125),
+        )
+        self._frames.append(np.asarray(canvas, dtype=np.uint8))
 
     def _advance(self, seconds: float) -> None:
-        self._sim.AdvanceTo(self._ctx.get_time() + float(seconds))
+        if not self._record:
+            self._sim.AdvanceTo(self._ctx.get_time() + float(seconds))
+            return
+        t_end = self._ctx.get_time() + float(seconds)
+        step = 0.08  # 12.5 fps captured during motion (played at 15 fps -> crisp & snappy).
+        while self._ctx.get_time() + 1e-6 < t_end:
+            self._sim.AdvanceTo(min(self._ctx.get_time() + step, t_end))
+            self._capture_frame()
+
+    def eval_hidden_metrics(self) -> dict:
+        """Evaluator-only ground truth (NEVER returned to the blind LLM operator)."""
+        mug_body = self._plant.GetBodyByName("mug_body", self._obj_model)
+        X_WM = self._plant.EvalBodyPoseInWorld(self._plant_ctx, mug_body)
+        pos = X_WM.translation()
+        return {
+            "lift_cm": round(float((pos[2] - self._obj_start_z) * 100.0), 2),
+            "tilt_deg": round(float(np.rad2deg(np.arccos(np.clip(X_WM.rotation().matrix()[2, 2], -1.0, 1.0)))), 1),
+            "max_pen_mm": round(self._max_pen_mm, 2),
+            "attempts": self._attempt,
+            "frames": len(self._frames),
+        }
+
+    def save_video(self, path: Path, fps: int = 15) -> None:
+        """Writes all recorded HUD frames to an H.264 MP4 video."""
+        if not self._frames:
+            return
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        h, w, _ = self._frames[0].shape
+        cmd = [
+            "ffmpeg", "-y", "-f", "rawvideo", "-vcodec", "rawvideo",
+            "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(fps),
+            "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", str(path),
+        ]
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        assert proc.stdin is not None
+        for fr in self._frames:
+            proc.stdin.write(fr.tobytes())
+        proc.stdin.close()
+        proc.wait()
 
     def _set_hand_cmd(self, finger_t: float, thumb_abd: float, thumb_t: float) -> None:
         self._last_cmd = np.array([finger_t, thumb_abd, thumb_t], dtype=float)
@@ -229,20 +350,24 @@ class DrakeRobotSession:
         self._hand_cmd.get_mutable_source_value(cmd_ctx).SetFromVector(self._last_cmd)
 
     def _hand_report(self) -> str:
-        """Reports servo-style positions (0..4095) and estimated currents (no ground truth)."""
+        """Reports servo-style positions (0..4095) and honest load currents (no ground truth)."""
         ft, _, tt = self._last_cmd
+        lim = self._last_current_limit if ft > 0.5 else 0.0
         rows = []
         q_abd = self._plant.GetJointByName(THUMB_JOINTS[0], self._hand_model).get_angle(self._plant_ctx)
         q_flex = self._plant.GetJointByName(THUMB_JOINTS[1], self._hand_model).get_angle(self._plant_ctx)
         q_tip = self._plant.GetJointByName(THUMB_JOINTS[3], self._hand_model).get_angle(self._plant_ctx)
-        rows.append(f"{'thumb_abd':13s} position {q_abd / 1.75 * 4095:5.0f}  current {abs(tt) * 20:5.0f}")
-        rows.append(f"{'thumb_flex':13s} position {q_flex / 0.96 * 4095:5.0f}  current {abs(tt) * 28:5.0f}")
-        rows.append(f"{'thumb_tendon':13s} position {q_tip / 1.57 * 4095:5.0f}  current {abs(tt) * 28:5.0f}")
+        t_curr = lim if (tt > 0.5 and q_tip < 1.35) else (115.0 if tt > 0.5 else 0.0)
+        rows.append(f"{'thumb_abd':13s} position {q_abd / 1.75 * 4095:5.0f}  current {120.0 if q_abd > 0.5 else 0.0:5.0f}")
+        rows.append(f"{'thumb_flex':13s} position {q_flex / 0.96 * 4095:5.0f}  current {t_curr:5.0f}")
+        rows.append(f"{'thumb_tendon':13s} position {q_tip / 1.57 * 4095:5.0f}  current {t_curr:5.0f}")
         for f in FINGERS:
             q_mcp = self._plant.GetJointByName(f"right_{f}_mcp_flex", self._hand_model).get_angle(self._plant_ctx)
             # Map open (0 rad) -> 4095, fully closed (1.57 rad) -> 0 (matching arm-mujoco convention).
             pos_counts = np.clip((1.0 - q_mcp / 1.57) * 4095.0, 0.0, 4095.0)
-            rows.append(f"{f:13s} position {pos_counts:5.0f}  current {abs(ft) * 30:5.0f}")
+            # Loaded fingers (blocked on object) draw up to current_limit; free fingers draw ~115 no-load.
+            f_curr = lim if (ft > 0.5 and q_mcp < 1.20) else (115.0 if ft > 0.5 else 0.0)
+            rows.append(f"{f:13s} position {pos_counts:5.0f}  current {f_curr:5.0f}")
         return "hand servos (positions 0..4095, current limit is how hard it squeezes):\n" + "\n".join(rows)
 
     def look(self) -> tuple[bytes, str]:
@@ -304,6 +429,7 @@ class DrakeRobotSession:
         except RuntimeError as err:
             return f"not moved: {err}"
 
+        self._hud_action = f"move_hand({x:.3f}, {y:.3f}, {z:.3f}, p={pitch_deg:.0f})"
         self._arm_ctrl.set_move(self._ctx.get_time(), q_now, q_goal, seconds)
         self._advance(seconds + 0.2)
         X_WF = self._plant.CalcRelativeTransform(
@@ -315,31 +441,39 @@ class DrakeRobotSession:
 
     def thumb_across(self) -> str:
         """Abducts the thumb into opposition before moving around an object."""
+        self._hud_action = "thumb_across()"
         self._set_hand_cmd(self._last_cmd[0], 1.48, self._last_cmd[2])
         self._advance(0.5)
         return self._hand_report()
 
     def close_hand(self, current_limit: float = 600.0) -> str:
         """Closes fingers then thumb; reports how many fingers stopped on an object."""
-        tension = float(np.clip((current_limit - 200.0) / 25.0, 10.0, 28.0))
+        self._hud_action = f"close_hand(limit={current_limit:.0f})"
+        self._last_current_limit = float(np.clip(current_limit, 300.0, 1000.0))
+        tension = float(np.clip(10.0 + (self._last_current_limit - 400.0) * 0.056, 8.0, 44.0))
         self._set_hand_cmd(tension, 1.48, 0.0)
         self._advance(0.4)
         self._set_hand_cmd(tension, 1.48, tension)
         self._advance(0.6)
         blocked = sum(
-            self._plant.GetJointByName(f"right_{f}_mcp_flex", self._hand_model).get_angle(self._plant_ctx) < 1.15
+            self._plant.GetJointByName(f"right_{f}_mcp_flex", self._hand_model).get_angle(self._plant_ctx) < 1.20
             for f in FINGERS
         )
         return f"{blocked} of 4 fingers stopped on something\n" + self._hand_report()
 
     def open_hand(self) -> str:
         """Opens all 4 fingers and relaxes the thumb."""
+        self._hud_action = "open_hand()"
+        self._last_current_limit = 0.0
         self._set_hand_cmd(0.0, 0.0, 0.0)
         self._advance(0.8)
         return self._hand_report()
 
     def reset(self) -> str:
         """Resets robot and object back to the initial state in place (instant)."""
+        self._attempt += 1
+        self._hud_action = "reset()"
+        self._last_current_limit = 0.0
         self._ctx.SetTime(0.0)
         self._plant.SetPositions(self._plant_ctx, np.zeros(self._plant.num_positions()))
         self._plant.SetVelocities(self._plant_ctx, np.zeros(self._plant.num_velocities()))
@@ -352,4 +486,7 @@ class DrakeRobotSession:
         self._arm_ctrl.set_move(0.0, GRASP_READY_Q, GRASP_READY_Q, 1e-6)
         self._set_hand_cmd(0.0, 0.0, 0.0)
         self._sim.Initialize()
+        if self._record:
+            for _ in range(4):
+                self._capture_frame()
         return "reset"

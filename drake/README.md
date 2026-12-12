@@ -36,4 +36,7 @@ uv run --directory drake python examples/grasp_demo.py --object mug --video .dem
 - **`morpheus_drake/mcp_backend.py`**: `DrakeRobotSession` implementing the
   shared 7-tool MCP robot interface (`look`, `pixel_to_table` via real RGB-D
   depth unprojection, `move_hand`, `thumb_across`, `close_hand`, `open_hand`,
-  `reset`) with zero ground-truth leakage.
+  `reset`) with continuous MP4 frame recording and zero ground-truth leakage.
+- **`morpheus_drake/live_runner.py`**, **`OPERATOR.md`**, **`LEARNINGS.md`**:
+  frozen daemon + 7-command CLI used by blind LLM operators to run live
+  perception-action-learning loops on the yellow ceramic mug and 43 mm ramekin.

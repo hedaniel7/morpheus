@@ -116,46 +116,90 @@ class TorqueLimitedArmController(LeafSystem):
         output.SetFromVector(tau)
 
 
-def _prepare_scanned_mug_sdf(
-    objects_dir: Path,
+def _add_table(plant: MultibodyPlant, hydroelastic: bool) -> None:
+    """Registers the wooden kitchen table at z = 0."""
+    if not plant.geometry_source_is_registered():
+        return
+    table_pose = RigidTransform([0.28, 0.0, -0.02])
+    table_shape = Box(0.90, 0.80, 0.04)
+    if hydroelastic:
+        table_props = ProximityProperties()
+        AddRigidHydroelasticProperties(table_props)
+        AddContactMaterial(
+            dissipation=2.0,
+            friction=CoulombFriction(0.8, 0.6),
+            properties=table_props,
+        )
+        plant.RegisterCollisionGeometry(
+            plant.world_body(), table_pose, table_shape, "table_col", table_props
+        )
+    else:
+        plant.RegisterCollisionGeometry(
+            plant.world_body(),
+            table_pose,
+            table_shape,
+            "table_col",
+            CoulombFriction(0.8, 0.6),
+        )
+    plant.RegisterVisualGeometry(
+        plant.world_body(),
+        table_pose,
+        table_shape,
+        "table_vis",
+        np.array([0.79, 0.66, 0.49, 1.0]),
+    )
+
+
+def _prepare_scanned_object_sdf(
+    obj_dir: Path,
     cache_dir: Path,
-    mass: float = 0.35,
-    friction: float = 0.7,
+    slug: str,
+    mass: float,
+    friction: float,
+    com_z: float,
+    diffuse_rgba: str,
     hydroelastic_modulus: float | None = None,
 ) -> Path:
-    """Wraps our real 3D-scanned yellow-interior mug `.obj` meshes into a clean Drake SDF."""
-    mug_dir = objects_dir / "Room_Essentials_Mug_White_Yellow"
-    vis_obj = mug_dir / "model.obj"
+    """Wraps a 3D-scanned `.objects/` model (visual + convex collisions) into a Drake SDF."""
+    vis_obj = obj_dir / "model.obj"
     if not vis_obj.is_file():
         raise FileNotFoundError(
-            f"Scanned mug not found at {vis_obj}; run scripts/setup-objects.sh first"
+            f"Scanned object not found at {vis_obj}; run scripts/setup-objects.sh first"
         )
-    col_objs = sorted(mug_dir.glob("model_collision_*.obj"))
+    col_objs = sorted(obj_dir.glob("model_collision_*.obj"))
     cache_dir.mkdir(parents=True, exist_ok=True)
     tag = "hydro" if hydroelastic_modulus is not None else "rigid"
-    sdf_path = cache_dir / f"mug_white_yellow_{tag}.sdf"
+    sdf_path = cache_dir / f"{slug}_{tag}.sdf"
 
     root = ET.Element("sdf", version="1.7", **{"xmlns:drake": "http://drake.mit.edu"})
-    model = ET.SubElement(root, "model", name="mug")
+    model = ET.SubElement(root, "model", name=slug)
     link = ET.SubElement(model, "link", name="mug_body")
     inertial = ET.SubElement(link, "inertial")
-    ET.SubElement(inertial, "pose").text = "0 0 0.052 0 0 0"
+    ET.SubElement(inertial, "pose").text = f"0 0 {com_z:.4f} 0 0 0"
     ET.SubElement(inertial, "mass").text = f"{mass:.4f}"
     inertia = ET.SubElement(inertial, "inertia")
-    for name, val in [("ixx", 4.5e-4), ("iyy", 4.5e-4), ("izz", 3.5e-4), ("ixy", 0.0), ("ixz", 0.0), ("iyz", 0.0)]:
+    scale = mass / 0.35
+    for name, val in [
+        ("ixx", 4.5e-4 * scale),
+        ("iyy", 4.5e-4 * scale),
+        ("izz", 3.5e-4 * scale),
+        ("ixy", 0.0),
+        ("ixz", 0.0),
+        ("iyz", 0.0),
+    ]:
         ET.SubElement(inertia, name).text = f"{val:.6g}"
 
-    vis = ET.SubElement(link, "visual", name="mug_visual")
+    vis = ET.SubElement(link, "visual", name=f"{slug}_visual")
     vgeom = ET.SubElement(vis, "geometry")
     vmesh = ET.SubElement(vgeom, "mesh")
-    vis_cached = cache_dir / "mug_white_yellow_vis.obj"
+    vis_cached = cache_dir / f"{slug}_vis.obj"
     export_obj_with_normals(vis_obj, vis_cached)
     ET.SubElement(vmesh, "uri").text = str(vis_cached.resolve())
     vmat = ET.SubElement(vis, "material")
-    ET.SubElement(vmat, "diffuse").text = "0.95 0.85 0.25 1.0"
+    ET.SubElement(vmat, "diffuse").text = diffuse_rgba
 
     for i, col in enumerate(col_objs):
-        c_el = ET.SubElement(link, "collision", name=f"mug_col_{i}")
+        c_el = ET.SubElement(link, "collision", name=f"{slug}_col_{i}")
         cgeom = ET.SubElement(c_el, "geometry")
         cmesh = ET.SubElement(cgeom, "mesh")
         ET.SubElement(cmesh, "uri").text = str(col.resolve())
@@ -188,51 +232,51 @@ def add_table_and_mug(
     hydroelastic_modulus: float | None = None,
     yaw_rad: float = 0.0,
 ):
-    """Adds a wooden kitchen table at z=0 and the real 3D-scanned mug resting on it."""
+    """Adds a wooden kitchen table at z=0 and the real 3D-scanned yellow mug resting on it."""
     obj_dir = Path(objects_dir) if objects_dir else repo_root() / ".objects"
     cache = Path(cache_dir) if cache_dir else default_cache_dir()
-
-    table_pose = RigidTransform([0.28, 0.0, -0.02])
-    table_shape = Box(0.90, 0.80, 0.04)
-    if plant.geometry_source_is_registered():
-        if hydroelastic_modulus is not None:
-            table_props = ProximityProperties()
-            AddRigidHydroelasticProperties(table_props)
-            AddContactMaterial(
-                dissipation=2.0,
-                friction=CoulombFriction(0.8, 0.6),
-                properties=table_props,
-            )
-            plant.RegisterCollisionGeometry(
-                plant.world_body(), table_pose, table_shape, "table_col", table_props
-            )
-        else:
-            plant.RegisterCollisionGeometry(
-                plant.world_body(),
-                table_pose,
-                table_shape,
-                "table_col",
-                CoulombFriction(0.8, 0.6),
-            )
-        plant.RegisterVisualGeometry(
-            plant.world_body(),
-            table_pose,
-            table_shape,
-            "table_vis",
-            np.array([0.79, 0.66, 0.49, 1.0]),
-        )
-
-    mug_sdf = _prepare_scanned_mug_sdf(
-        obj_dir,
+    _add_table(plant, hydroelastic=hydroelastic_modulus is not None)
+    mug_sdf = _prepare_scanned_object_sdf(
+        obj_dir / "Room_Essentials_Mug_White_Yellow",
         cache,
+        slug="mug_white_yellow",
         mass=mass,
         friction=friction,
+        com_z=0.052,
+        diffuse_rgba="0.95 0.85 0.25 1.0",
         hydroelastic_modulus=hydroelastic_modulus,
     )
     (mug_model,) = Parser(plant).AddModels(str(mug_sdf))
     return mug_model, RigidTransform(
         RotationMatrix.MakeZRotation(yaw_rad), [mug_xy[0], mug_xy[1], 0.002]
     )
+
+
+def add_table_and_ramekin(
+    plant: MultibodyPlant,
+    objects_dir: Path | None = None,
+    cache_dir: Path | None = None,
+    xy: tuple[float, float] = (0.43, 0.0),
+    mass: float = 0.18,
+    friction: float = 0.55,
+    hydroelastic_modulus: float | None = 3.0e7,
+):
+    """Adds a wooden kitchen table at z=0 and the real 3D-scanned 43 mm ceramic ramekin."""
+    obj_dir = Path(objects_dir) if objects_dir else repo_root() / ".objects"
+    cache = Path(cache_dir) if cache_dir else default_cache_dir()
+    _add_table(plant, hydroelastic=hydroelastic_modulus is not None)
+    sdf = _prepare_scanned_object_sdf(
+        obj_dir / "BIA_Porcelain_Ramekin_With_Glazed_Rim_35_45_oz_cup",
+        cache,
+        slug="ramekin_porcelain",
+        mass=mass,
+        friction=friction,
+        com_z=0.022,
+        diffuse_rgba="0.93 0.91 0.86 1.0",
+        hydroelastic_modulus=hydroelastic_modulus,
+    )
+    (ram_model,) = Parser(plant).AddModels(str(sdf))
+    return ram_model, RigidTransform([xy[0], xy[1], 0.001])
 
 
 def add_table_and_cylinder(
