@@ -7,3 +7,4 @@ MUJOCO_LOG.TXT
 /.rebot
 /python/.venv
 __pycache__/
+/python/best_grasp.json
