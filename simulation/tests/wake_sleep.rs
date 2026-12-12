@@ -21,6 +21,7 @@ fn skill_params_enforce_hard_safety_bounds() {
         thumb_delay_s: 3.0,
         palm_tilt_deg: 180.0,
         wrist_pitch_deg: 180.0,
+        slip_reflex: false,
     }
     .clamped();
     assert_eq!(wild.current_limit, LIMIT_RANGE.1);
@@ -37,6 +38,7 @@ fn skill_params_enforce_hard_safety_bounds() {
         thumb_delay_s: -1.0,
         palm_tilt_deg: -90.0,
         wrist_pitch_deg: -45.0,
+        slip_reflex: false,
     }
     .clamped();
     assert_eq!(low.current_limit, LIMIT_RANGE.0);
@@ -166,4 +168,78 @@ fn learned_profiles_succeed_without_forgetting_and_transfer_zero_shot() {
             r.eval_true_lift_m * 100.0
         );
     }
+}
+
+#[test]
+fn slip_reflex_catches_heavy_mug_and_stays_gentle_on_light_mug() {
+    let base_params = SkillParams {
+        current_limit: 400,
+        height_frac: 0.48,
+        radial_offset_m: 0.012,
+        thumb_delay_s: 0.30,
+        palm_tilt_deg: 0.0,
+        wrist_pitch_deg: 0.0,
+        slip_reflex: false,
+    };
+
+    // 1. Heavy slippery mug: open-loop gentle 400 drops it.
+    let mut cfg = KitchenConfig::for_object(ScannedObject::MugPorcelain);
+    cfg.mass = 0.65;
+    cfg.friction = 0.35;
+    cfg.with_tray = false;
+
+    let mut open_hand = kitchen_hand(cfg);
+    for _ in 0..100 {
+        open_hand.step();
+    }
+    let est = estimate_object(&mut open_hand, "kitchen").unwrap();
+    let open = run_attempt(&mut open_hand, est, base_params, None).report;
+    assert!(
+        !open.sensory_success() && open.eval_true_lift_m < 0.02,
+        "expected gentle open-loop to drop heavy mug, got lift={:.1}cm",
+        open.eval_true_lift_m * 100.0
+    );
+
+    // 2. Same gentle 400 with Test-Heft Reflex catches it live on Attempt 1.
+    let mut reflex_hand = kitchen_hand(cfg);
+    for _ in 0..100 {
+        reflex_hand.step();
+    }
+    let est2 = estimate_object(&mut reflex_hand, "kitchen").unwrap();
+    let reflex_params = SkillParams {
+        slip_reflex: true,
+        ..base_params
+    };
+    let caught = run_attempt(&mut reflex_hand, est2, reflex_params, None).report;
+    assert_eq!(caught.reflex_triggers, 1, "reflex should fire once");
+    assert_eq!(caught.final_current_limit, 850);
+    assert!(
+        caught.sensory_success() && caught.eval_true_lift_m > 0.08,
+        "reflex failed to catch heavy mug: depth={:.1}cm true={:.1}cm",
+        caught.depth_lift_m * 100.0,
+        caught.eval_true_lift_m * 100.0
+    );
+
+    // 3. Grippy sculpted jar: exact same reflex stays gentle at 400 (0 triggers).
+    let mut jar_cfg = KitchenConfig::for_object(ScannedObject::CoffeeJar);
+    jar_cfg.mass = 0.42;
+    jar_cfg.friction = 0.65;
+    jar_cfg.with_tray = false;
+    let mut light_hand = kitchen_hand(jar_cfg);
+    for _ in 0..100 {
+        light_hand.step();
+    }
+    let est3 = estimate_object(&mut light_hand, "kitchen").unwrap();
+    let jar_reflex = SkillParams {
+        slip_reflex: true,
+        ..SkillParams::baseline()
+    };
+    let light = run_attempt(&mut light_hand, est3, jar_reflex, None).report;
+    assert_eq!(light.reflex_triggers, 0, "grippy jar should not trigger boost");
+    assert_eq!(light.final_current_limit, 400);
+    assert!(
+        light.sensory_success() && light.eval_true_lift_m > 0.10,
+        "gentle reflex failed on grippy jar: true={:.1}cm",
+        light.eval_true_lift_m * 100.0
+    );
 }

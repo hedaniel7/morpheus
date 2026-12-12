@@ -26,7 +26,6 @@ const WORKSPACE_Z: [f64; 2] = [0.010, 0.45];
 /// encoders — never uses object ground truth). The wrist mount block is wider
 /// than the finger links so it gets a slightly larger sphere.
 const HAND_CLEARANCE: f64 = 0.055;
-const PALM_CLEARANCE: f64 = 0.085;
 const MOUNT_CLEARANCE: f64 = 0.110;
 
 /// Coarse object estimate derived purely from a single depth image.
@@ -245,9 +244,7 @@ fn hand_link_positions(data: &MjData<Box<MjModel>>) -> Vec<([f64; 3], f64)> {
         };
         if name == "tetheria_mount" {
             links.push((data.xpos()[id], MOUNT_CLEARANCE));
-        } else if name == "palm" {
-            links.push((data.xpos()[id], PALM_CLEARANCE));
-        } else if name.starts_with("right_") {
+        } else if name == "palm" || name.starts_with("right_") {
             links.push((data.xpos()[id], HAND_CLEARANCE));
         }
     }

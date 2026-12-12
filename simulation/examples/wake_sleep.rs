@@ -89,6 +89,7 @@ fn parse_params(args: &[String]) -> SkillParams {
         wrist_pitch_deg: flag(args, "--pitch")
             .map(|s| s.parse().expect("invalid --pitch"))
             .unwrap_or(base.wrist_pitch_deg),
+        slip_reflex: args.iter().any(|a| a == "--reflex"),
     }
     .clamped()
 }
@@ -203,10 +204,13 @@ fn cmd_attempt(args: &[String]) {
     };
 
     // Re-stamp final banner color with actual sensory outcome on the frames.
+    let lim_str = if r.reflex_triggers > 0 {
+        format!("REFLEX {}->{}", r.params.current_limit, r.final_current_limit)
+    } else {
+        format!("LIM {}", r.params.current_limit)
+    };
     let result_sub = format!(
-        "{verdict} | LIM {} | TENSION {:.0}N | DEPTH LIFT {:.1}CM",
-        r.params.current_limit,
-        r.estimated_tension_n,
+        "{verdict} | {lim_str} | DEPTH LIFT {:.1}CM",
         r.depth_lift_m * 100.0
     );
     for frame in &mut rec.frames {
@@ -260,10 +264,12 @@ fn cmd_attempt(args: &[String]) {
         r.closed_after_lift[3],
     );
     println!(
-        "  currents: {:?}  slipped={}  depth_lift={:.1} cm",
+        "  currents: {:?}  slipped={}  depth_lift={:.1} cm  reflex={}x (final_lim={})",
         r.currents_before_lift,
         r.slipped,
-        r.depth_lift_m * 100.0
+        r.depth_lift_m * 100.0,
+        r.reflex_triggers,
+        r.final_current_limit
     );
 
     append_episode(id, "wake", est, r);

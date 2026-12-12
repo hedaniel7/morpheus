@@ -49,6 +49,10 @@ pub struct SkillParams {
     /// Pitch of the fingertips downward around +Y, in degrees (0 = horizontal, 75 = top-down pinch).
     #[serde(default)]
     pub wrist_pitch_deg: f64,
+    /// Closed-loop proprioceptive slip reflex: starts at `current_limit` and ramps
+    /// grip current live during lift if finger encoders sense early slip.
+    #[serde(default)]
+    pub slip_reflex: bool,
 }
 
 impl SkillParams {
@@ -62,6 +66,7 @@ impl SkillParams {
             thumb_delay_s: 0.15,
             palm_tilt_deg: 0.0,
             wrist_pitch_deg: 0.0,
+            slip_reflex: false,
         }
     }
 
@@ -84,6 +89,7 @@ impl SkillParams {
             wrist_pitch_deg: self
                 .wrist_pitch_deg
                 .clamp(WRIST_PITCH_RANGE.0, WRIST_PITCH_RANGE.1),
+            slip_reflex: self.slip_reflex,
         }
     }
 }
@@ -105,6 +111,11 @@ pub struct AttemptReport {
     pub slipped: bool,
     /// Estimated mean cable tension of contacting fingers from motor current, in N.
     pub estimated_tension_n: f64,
+    /// Peak current limit actually used (equals `params.current_limit` unless
+    /// `slip_reflex` boosted grip force live during lift).
+    pub final_current_limit: u16,
+    /// Number of times the closed-loop slip reflex boosted grip force during lift.
+    pub reflex_triggers: usize,
     /// Lift height measured purely by comparing depth camera height after vs before, in m.
     pub depth_lift_m: f64,
     /// Ground-truth lift (for evaluation & unit tests only, never used by the learner).
@@ -190,21 +201,32 @@ pub fn run_attempt(
         None => (None, 0, 0),
     };
 
-    // Phase timing (total 3.2 s):
-    // 0.0..0.8 s  approach smoothly while rotating to palm_tilt_deg
+    // Phase timing:
+    // 0.0..0.8 s  approach smoothly
     // 0.8..1.8 s  close 4 fingers (thumb follows after thumb_delay_s)
-    // 1.8..2.8 s  lift smoothly by +14 cm
-    // 2.8..3.2 s  hold steady and check slip
-    let total_steps = (3.2 / dt).round() as usize;
+    // If slip_reflex:
+    //   1.8..2.2 s  gentle +3 cm test-heft
+    //   at 2.2 s    depth + encoder check: if object did not rise with wrist,
+    //               dip back down (2.2..2.5 s), boost grip (+450), re-clamp (2.5..2.9 s),
+    //               then lift cleanly to +14 cm (2.9..3.9 s) and hold (3.9..4.2 s)
+    // Else:
+    //   1.8..2.8 s  lift smoothly by +14 cm
+    //   2.8..3.2 s  hold steady
     let step_close = (0.8 / dt).round() as usize;
     let step_thumb = ((0.8 + params.thumb_delay_s) / dt).round() as usize;
     let step_hold = (1.8 / dt).round() as usize;
+    let step_heft_check = (2.25 / dt).round() as usize;
+    let total_steps = ((if params.slip_reflex { 4.6 } else { 3.2 }) / dt).round() as usize;
     let frame_stride = (0.10 / dt).round() as usize; // 10 fps sim-time
 
+    let heft_pos = [grasp_pos[0], grasp_pos[1], grasp_pos[2] + 0.034];
     let mut frames = Vec::new();
     let mut key_frames = [Vec::new(), Vec::new(), Vec::new()];
     let mut closed_before = [0.0; 4];
     let mut currents_before = [0i16; 4];
+    let mut active_limit = params.current_limit;
+    let mut reflex_triggers = 0usize;
+    let mut recovering = false;
 
     for step in 0..total_steps {
         let t = step as f64 * dt;
@@ -230,6 +252,30 @@ pub fn run_attempt(
             }
         } else if t < 1.8 {
             (grasp_pos, grasp_quat)
+        } else if params.slip_reflex {
+            if t < 2.25 {
+                let u = smoothstep((t - 1.8) / 0.40);
+                (lerp3(grasp_pos, heft_pos, u), grasp_quat)
+            } else if recovering {
+                if t < 2.55 {
+                    // Dip back down onto the slipped object before boosting grip.
+                    let u = smoothstep((t - 2.25) / 0.30);
+                    (lerp3(heft_pos, grasp_pos, u), grasp_quat)
+                } else if t < 3.35 {
+                    (grasp_pos, grasp_quat)
+                } else if t < 4.30 {
+                    let u = smoothstep((t - 3.35) / 0.95);
+                    (lerp3(grasp_pos, lift_pos, u), grasp_quat)
+                } else {
+                    (lift_pos, grasp_quat)
+                }
+            } else if t < 3.15 {
+                // Test-heft succeeded gently — finish lifting smoothly without boosting!
+                let u = smoothstep((t - 2.25) / 0.90);
+                (lerp3(heft_pos, lift_pos, u), grasp_quat)
+            } else {
+                (lift_pos, grasp_quat)
+            }
         } else if t < 2.8 {
             let u = smoothstep((t - 1.8) / 1.0);
             (lerp3(grasp_pos, lift_pos, u), grasp_quat)
@@ -272,6 +318,53 @@ pub fn run_attempt(
         if step == step_hold {
             closed_before = finger_closed_fractions(hand);
             currents_before = [3, 4, 5, 6].map(|c| hand.readings(c).current);
+        } else if params.slip_reflex && step == step_heft_check {
+            // 3.5 cm Test-Heft check (zero ground truth): pure depth camera + servo
+            // encoders detect early vertical slip even on straight-walled cylinders.
+            let now = finger_closed_fractions(hand);
+            let slipped_fingers = (0..4)
+                .filter(|&i| now[i] - closed_before[i] > 0.04)
+                .count();
+            drop(renderer.take());
+            let heft_lift = estimate_object(hand, "kitchen")
+                .map_or(0.0, |after| (after.height - estimate.height).max(0.0));
+            if let Some(spec) = film {
+                let model = hand.data().model();
+                let cam_id = model
+                    .name_to_id(MjtObjBase::mjOBJ_CAMERA, spec.camera)
+                    .unwrap();
+                renderer = Some(
+                    MjRenderer::builder()
+                        .width(spec.width)
+                        .height(spec.height)
+                        .num_visual_internal_geom(500)
+                        .rgb(true)
+                        .depth(false)
+                        .camera(MjvCamera::new_fixed(cam_id))
+                        .build(model)
+                        .expect("could not re-init RGB renderer after heft check"),
+                );
+            }
+            if (heft_lift < 0.012 || slipped_fingers >= 2) && active_limit < LIMIT_RANGE.1 {
+                recovering = true;
+                active_limit = (active_limit + 450).min(LIMIT_RANGE.1);
+                reflex_triggers += 1;
+                // Briefly open while dipping back down so fingers re-wrap cleanly.
+                for c in 1..7 {
+                    hand.command(c, opening(c, active_limit));
+                }
+            }
+        } else if recovering && step == (2.55 / dt).round() as usize {
+            for c in 3..7 {
+                hand.command(c, closing(c, active_limit));
+            }
+        } else if recovering && step == ((2.55 + params.thumb_delay_s) / dt).round() as usize {
+            hand.command(1, closing(1, active_limit));
+            hand.command(2, closing(2, active_limit));
+        } else if recovering && step == (3.35 / dt).round() as usize {
+            // Re-lock pre-lift reference after the stronger reflex re-clamp.
+            closed_before = finger_closed_fractions(hand);
+            currents_before = [3, 4, 5, 6].map(|c| hand.readings(c).current);
         }
 
         if let (Some(r), Some(spec)) = (renderer.as_mut(), film)
@@ -288,11 +381,12 @@ pub fn run_attempt(
                 spec.title,
                 spec.subtitle,
             );
+            let final_key_step = total_steps.saturating_sub((0.2 / dt).round() as usize);
             if step == (0.7 / dt).round() as usize {
                 key_frames[0] = rgb.clone();
             } else if step == step_hold {
                 key_frames[1] = rgb.clone();
-            } else if step == (3.0 / dt).round() as usize {
+            } else if step == final_key_step {
                 key_frames[2] = rgb.clone();
             }
             frames.push(rgb);
@@ -339,6 +433,8 @@ pub fn run_attempt(
         finger_contact,
         slipped,
         estimated_tension_n,
+        final_current_limit: active_limit,
+        reflex_triggers,
         depth_lift_m,
         eval_true_lift_m,
         eval_true_tilt_deg,
