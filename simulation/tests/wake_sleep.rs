@@ -8,7 +8,8 @@ use morpheus_simulation::depth::{DepthEstimate, estimate_object};
 use morpheus_simulation::objects::{KitchenConfig, ScannedObject, kitchen_hand};
 use morpheus_simulation::wake_sleep::{
     HEIGHT_FRAC_RANGE, LIMIT_RANGE, LearnedProfile, PALM_TILT_RANGE, ProfileStore,
-    RADIAL_OFFSET_RANGE, ShapeSignature, SkillParams, THUMB_DELAY_RANGE, run_attempt,
+    RADIAL_OFFSET_RANGE, ShapeSignature, SkillParams, THUMB_DELAY_RANGE, WRIST_PITCH_RANGE,
+    run_attempt,
 };
 
 #[test]
@@ -19,6 +20,7 @@ fn skill_params_enforce_hard_safety_bounds() {
         radial_offset_m: -1.0,
         thumb_delay_s: 3.0,
         palm_tilt_deg: 180.0,
+        wrist_pitch_deg: 180.0,
     }
     .clamped();
     assert_eq!(wild.current_limit, LIMIT_RANGE.1);
@@ -26,6 +28,7 @@ fn skill_params_enforce_hard_safety_bounds() {
     assert_eq!(wild.radial_offset_m, RADIAL_OFFSET_RANGE.0);
     assert_eq!(wild.thumb_delay_s, THUMB_DELAY_RANGE.1);
     assert_eq!(wild.palm_tilt_deg, PALM_TILT_RANGE.1);
+    assert_eq!(wild.wrist_pitch_deg, WRIST_PITCH_RANGE.1);
 
     let low = SkillParams {
         current_limit: 0,
@@ -33,6 +36,7 @@ fn skill_params_enforce_hard_safety_bounds() {
         radial_offset_m: 1.0,
         thumb_delay_s: -1.0,
         palm_tilt_deg: -90.0,
+        wrist_pitch_deg: -45.0,
     }
     .clamped();
     assert_eq!(low.current_limit, LIMIT_RANGE.0);
@@ -40,6 +44,7 @@ fn skill_params_enforce_hard_safety_bounds() {
     assert_eq!(low.radial_offset_m, RADIAL_OFFSET_RANGE.1);
     assert_eq!(low.thumb_delay_s, THUMB_DELAY_RANGE.0);
     assert_eq!(low.palm_tilt_deg, PALM_TILT_RANGE.0);
+    assert_eq!(low.wrist_pitch_deg, WRIST_PITCH_RANGE.0);
 }
 
 #[test]
@@ -121,11 +126,12 @@ fn learned_profiles_succeed_without_forgetting_and_transfer_zero_shot() {
         profiles_path.display()
     );
 
-    // Three learned objects (non-forgetting) + one held-out unseen mug (zero-shot).
+    // Four learned objects (non-forgetting) + one held-out unseen mug (zero-shot).
     let cases = [
         ("A", ScannedObject::MugWhiteYellow, 1.15, 0.22, "heavy_mug"),
         ("B", ScannedObject::CoffeeJar, 0.85, 0.25, "tall_jar"),
         ("C", ScannedObject::Cup, 0.24, 0.35, "short_cup"),
+        ("D", ScannedObject::Ramekin, 0.18, 0.48, "low_ramekin"),
         ("E", ScannedObject::MugPorcelain, 0.65, 0.35, "heavy_mug"),
     ];
 

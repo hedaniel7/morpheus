@@ -39,6 +39,7 @@ cylinders, parameterized by 5 hard-clamped knobs:
 | `radial_offset_m` | `-0.025 ..= +0.025` | `0.000` | Palm seating closer (`+`) or farther (`-`) |
 | `thumb_delay_s` | `0.00 ..= 0.50` | `0.15` | Delay of thumb closure after the 4 fingers |
 | `palm_tilt_deg` | `-5 ..= 75` | `0` | Roll of palm downward toward table (side -> angled) |
+| `wrist_pitch_deg` | `0 ..= 85` | `0` | Pitch of fingertips downward around `+Y` (side -> top-down rim pinch) |
 
 ## Summary of results (real 3D-scanned objects)
 
@@ -53,7 +54,7 @@ reported in `[eval]` columns below for post-hoc verification only.
 | **A** | `MugWhiteYellow` (heavy wet mug) | `55.7 mm, 104.0 mm` | **FAIL** (`1.7 cm`, slipped) | `heavy_mug` (`lim 850, h 0.48, rad +12mm, thumb 0.30s`) | **PASS** (`13.6 cm` / `[eval] 13.0 cm`, 0 slip) |
 | **B** | `CoffeeJar` (tall sculpted jar) | `42.9 mm, 183.5 mm` | **PASS** (`11.2 cm`, 0 slip) | `tall_jar` (`lim 400, h 0.55, rad 0mm, thumb 0.15s`) | **PASS 1-shot** (`11.2 cm` / `[eval] 11.8 cm`) |
 | **C** | `Cup` (short tapered bowl) | `42.5 mm, 71.6 mm` | **FAIL** (`0.1 cm`, slipped) | `short_cup` (`lim 800, h 0.45, rad +4mm, thumb 0.00s, tilt 15°`) | **PASS** (`14.8 cm` / `[eval] 14.2 cm`) |
-| **D** | `Ramekin` (ultra-short 43 mm bowl) | `38.3 mm, 43.5 mm` | **FAIL** (`0.1 cm`, missed rim) | *none (honest physical limit)* | **FAIL** (`0.1 cm` — needs `+Y` wrist pitch) |
+| **D** | `Ramekin` (ultra-short 43 mm bowl) | `38.3 mm, 43.5 mm` | **FAIL** (`0.0 cm`, missed rim) | `low_ramekin` (`lim 800, h 0.15, rad +20mm, thumb 0.05s, pitch 55°`) | **PASS** (`19.3 cm` / `[eval] 22.1 cm`) |
 | **E** | `MugPorcelain` (**held-out unseen**) | `46.9 mm, 114.1 mm` | **FAIL** (`0.1 cm`, slipped) | matched `heavy_mug` (`d = 0.44`) | **ZERO-SHOT PASS** (`11.7 cm` / `[eval] 12.4 cm`, 0 slip) |
 
 ## Per-object Wake-Sleep episodes
@@ -105,28 +106,28 @@ reported in `[eval]` columns below for post-hoc verification only.
     trapped the cup symmetrically and lifted **`14.8 cm`** (`[eval] 14.2 cm`,
     `slipped = false`). Saved as `short_cup`.
 
-### Object D — 43 mm Ramekin (`Ramekin`) — Honest Physical Limit
+### Object D — 43 mm Ramekin (`Ramekin`) — Solved via `+Y` Wrist Pitch
 - **Look:** Depth fit `R = 38.3 mm, H = 43.5 mm` (`174 pts`), no memory match.
-- **Wake 1 & Dream sweeps (`tilt = 0..75°`):** All failed (`0.1 cm`).
-  - At low tilt, the rigid wrist mount (`tetheria_mount`) hits counter clearance
-    before the fingers can get below the 43 mm rim.
-  - At steep roll (`55–75°`), fingers close across the top without symmetrical
-    opposition below the rim.
-  - **Key sensory finding:** On Wake 1, fingers collided with the thumb in empty
-    air above the ramekin, so servo slip alone looked quiet (`slipped = false`),
-    while the depth camera immediately caught the failure (`depth_lift = 0.1 cm`).
-- **Takeaway:** Picking a 43 mm low-profile dish requires a 6th degree of
-  freedom (`+Y` wrist pitch so fingertips point straight down into a top pinch),
-  not just `-X` palm roll.
+- **Wake 1 (baseline `pitch = 0°`):** **FAILED** (`0.0 cm`). The rigid wrist
+  mount blocks low side access, and roll-only (`-X`) cannot oppose a 43 mm rim.
+  *(Sensory lesson: fingers collided with the thumb in empty air so slip alone
+  looked quiet; the depth camera caught the `0.0 cm` miss.)*
+- **Upgrade & Wake 2 (`wrist_pitch_deg = 55°`, pre-flexed C-jaw thumb):**
+  Adding `+Y` wrist pitch (`quat_y(55°)` with a high `+16 cm` top-down hover
+  arc and pre-flexed thumb C-jaw) lets the fingers drop cleanly into the hollow
+  rim and hook it against the palm/thumb -> **HELD** (`depth_lift = 19.3 cm`,
+  `[eval] 22.1 cm`). Saved as `low_ramekin`.
 
 ### Non-forgetting & Zero-Shot Transfer (`verify-all`)
-After saving all 3 profiles into `profiles/learned_profiles.json` (and full
-attempt history into `profiles/episodes.jsonl`), running `verify-all` from
-scratch (depth camera -> `ProfileStore::match_shape` -> `run_attempt`):
+After saving all 4 profiles into `profiles/learned_profiles.json` (serialized
+via `serde_json`, with sensory-only history in `profiles/episodes.jsonl` and
+separate offline ground truth in `profiles/eval.jsonl`), running `verify-all`
+from scratch:
 
 - **A (`MugWhiteYellow`):** matched `heavy_mug (d = 0.00)` -> **PASS** (`+13.0 cm`) — no forgetting.
 - **B (`CoffeeJar`):** matched `tall_jar (d = 0.00)` -> **PASS** (`+11.8 cm`) — no forgetting.
 - **C (`Cup`):** matched `short_cup (d = 0.00)` -> **PASS** (`+14.2 cm`) — no forgetting.
+- **D (`Ramekin`):** matched `low_ramekin (d = 0.00)` -> **PASS** (`+22.1 cm`) — no forgetting.
 - **E (`MugPorcelain`, never seen during learning):** failed baseline (`0.0 cm`),
   automatically matched `heavy_mug (d = 0.44)` purely from depth shape ->
   **ZERO-SHOT PASS on Attempt 1** (`+12.4 cm`, `12.3°` tilt, 0 slip).

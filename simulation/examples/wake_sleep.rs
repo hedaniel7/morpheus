@@ -86,6 +86,9 @@ fn parse_params(args: &[String]) -> SkillParams {
         palm_tilt_deg: flag(args, "--tilt")
             .map(|s| s.parse().expect("invalid --tilt"))
             .unwrap_or(base.palm_tilt_deg),
+        wrist_pitch_deg: flag(args, "--pitch")
+            .map(|s| s.parse().expect("invalid --pitch"))
+            .unwrap_or(base.wrist_pitch_deg),
     }
     .clamped()
 }
@@ -231,12 +234,13 @@ fn cmd_attempt(args: &[String]) {
 
     println!("WAKE ATTEMPT on {label} -> {verdict}");
     println!(
-        "  params:   limit={} height={:.2} radial={:+.3}m thumb={:.2}s tilt={:.0}deg",
+        "  params:   limit={} height={:.2} radial={:+.3}m thumb={:.2}s tilt={:.0}deg pitch={:.0}deg",
         r.params.current_limit,
         r.params.height_frac,
         r.params.radial_offset_m,
         r.params.thumb_delay_s,
-        r.params.palm_tilt_deg
+        r.params.palm_tilt_deg,
+        r.params.wrist_pitch_deg
     );
     println!(
         "  contact:  {:?} ({}/4)  tension~={:.1} N",
@@ -341,11 +345,11 @@ fn cmd_dream(args: &[String]) {
 
     if let Some(mp4_path) = flag(args, "--out-film") {
         let sub = format!(
-            "{} | LIFT {:.1}CM | LIM {} | TILT {:.0}D",
+            "{} | LIFT {:.1}CM | LIM {} | P {:.0}D",
             if ok { "DREAM OK" } else { "DREAM FAIL" },
             r.eval_true_lift_m * 100.0,
             r.params.current_limit,
-            r.params.palm_tilt_deg
+            r.params.wrist_pitch_deg
         );
         for f in &mut rec.frames {
             stamp_hud(

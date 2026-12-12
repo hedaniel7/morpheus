@@ -22,9 +22,12 @@ const WORKSPACE_X: [f64; 2] = [0.02, 0.30];
 const WORKSPACE_Y: [f64; 2] = [-0.14, 0.11];
 const WORKSPACE_Z: [f64; 2] = [0.010, 0.45];
 
-/// Exclusion radius around each known robot hand link (standard self-filtering
-/// from joint encoders — never uses object ground truth).
+/// Exclusion radii around robot links (standard self-filtering from joint
+/// encoders — never uses object ground truth). The wrist mount block is wider
+/// than the finger links so it gets a slightly larger sphere.
 const HAND_CLEARANCE: f64 = 0.055;
+const PALM_CLEARANCE: f64 = 0.085;
+const MOUNT_CLEARANCE: f64 = 0.110;
 
 /// Coarse object estimate derived purely from a single depth image.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -231,8 +234,8 @@ fn in_workspace(p: [f64; 3]) -> bool {
         && (WORKSPACE_Z[0]..=WORKSPACE_Z[1]).contains(&p[2])
 }
 
-/// Positions of the robot's own hand links (known from joint encoders).
-fn hand_link_positions(data: &MjData<Box<MjModel>>) -> Vec<[f64; 3]> {
+/// Positions and clearance radii of the robot's own hand links (known from joint encoders).
+fn hand_link_positions(data: &MjData<Box<MjModel>>) -> Vec<([f64; 3], f64)> {
     let model = data.model();
     let nbody = model.ffi().nbody as usize;
     let mut links = Vec::new();
@@ -240,17 +243,20 @@ fn hand_link_positions(data: &MjData<Box<MjModel>>) -> Vec<[f64; 3]> {
         let Some(name) = model.id_to_name(MjtObjBase::mjOBJ_BODY, id) else {
             continue;
         };
-        if name == "tetheria_mount" || name == "palm" || name.starts_with("right_") {
-            links.push(data.xpos()[id]);
+        if name == "tetheria_mount" {
+            links.push((data.xpos()[id], MOUNT_CLEARANCE));
+        } else if name == "palm" {
+            links.push((data.xpos()[id], PALM_CLEARANCE));
+        } else if name.starts_with("right_") {
+            links.push((data.xpos()[id], HAND_CLEARANCE));
         }
     }
     links
 }
 
-fn near_hand(p: [f64; 3], links: &[[f64; 3]]) -> bool {
-    let r2 = HAND_CLEARANCE * HAND_CLEARANCE;
-    links.iter().any(|l| {
+fn near_hand(p: [f64; 3], links: &[([f64; 3], f64)]) -> bool {
+    links.iter().any(|&(l, r)| {
         let (dx, dy, dz) = (p[0] - l[0], p[1] - l[1], p[2] - l[2]);
-        dx * dx + dy * dy + dz * dz < r2
+        dx * dx + dy * dy + dz * dz < r * r
     })
 }

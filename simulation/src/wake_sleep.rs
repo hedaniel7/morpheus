@@ -13,6 +13,7 @@ use std::path::Path;
 use morpheus_servo::Params;
 use mujoco_rs::prelude::*;
 use mujoco_rs::renderer::MjRenderer;
+use serde::{Deserialize, Serialize};
 
 use crate::depth::{DepthEstimate, estimate_object};
 use crate::film::stamp_hud;
@@ -29,10 +30,11 @@ pub const HEIGHT_FRAC_RANGE: (f64, f64) = (0.15, 0.85);
 pub const RADIAL_OFFSET_RANGE: (f64, f64) = (-0.025, 0.025);
 pub const THUMB_DELAY_RANGE: (f64, f64) = (0.0, 0.50);
 pub const PALM_TILT_RANGE: (f64, f64) = (-5.0, 75.0);
+pub const WRIST_PITCH_RANGE: (f64, f64) = (0.0, 85.0);
 
 /// Bounded, human-meaningful knobs that an active learner (LLM or optimizer)
 /// can tune between attempts.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SkillParams {
     /// Servo current limit during grasp and lift (350..=950).
     pub current_limit: u16,
@@ -42,8 +44,11 @@ pub struct SkillParams {
     pub radial_offset_m: f64,
     /// Delay of thumb flexion after the four fingers start closing, in s.
     pub thumb_delay_s: f64,
-    /// Roll of the palm downward toward the table, in degrees (0 = side grasp, 60 = top-down).
+    /// Roll of the palm downward toward the table around -X, in degrees (0 = side grasp).
     pub palm_tilt_deg: f64,
+    /// Pitch of the fingertips downward around +Y, in degrees (0 = horizontal, 75 = top-down pinch).
+    #[serde(default)]
+    pub wrist_pitch_deg: f64,
 }
 
 impl SkillParams {
@@ -56,6 +61,7 @@ impl SkillParams {
             radial_offset_m: 0.0,
             thumb_delay_s: 0.15,
             palm_tilt_deg: 0.0,
+            wrist_pitch_deg: 0.0,
         }
     }
 
@@ -75,6 +81,9 @@ impl SkillParams {
             palm_tilt_deg: self
                 .palm_tilt_deg
                 .clamp(PALM_TILT_RANGE.0, PALM_TILT_RANGE.1),
+            wrist_pitch_deg: self
+                .wrist_pitch_deg
+                .clamp(WRIST_PITCH_RANGE.0, WRIST_PITCH_RANGE.1),
         }
     }
 }
@@ -110,10 +119,11 @@ impl AttemptReport {
         self.finger_contact.iter().filter(|&&c| c).count()
     }
 
-    /// Sensory verdict: at least 2 fingers held without slipping, and depth
-    /// confirms the object rose off the counter.
+    /// Sensory verdict: fingers held without slipping and depth confirms the
+    /// object rose meaningfully off the counter (> 6 cm).
     pub fn sensory_success(&self) -> bool {
-        !self.slipped && self.contacts() >= 2 && self.depth_lift_m > 0.04
+        let min_contacts = if self.params.wrist_pitch_deg > 20.0 { 1 } else { 2 };
+        !self.slipped && self.contacts() >= min_contacts && self.depth_lift_m > 0.06
     }
 }
 
@@ -154,8 +164,9 @@ pub fn run_attempt(
     let start_pos = hand.data().mocap_pos()[0];
     let true_start_z = hand.object_position().map_or(0.0, |p| p[2]);
 
-    let grasp_quat = tilted_wrist_quat(params.palm_tilt_deg);
+    let grasp_quat = wrist_quat(params.palm_tilt_deg, params.wrist_pitch_deg);
     let grasp_pos = grasp_wrist_pos(estimate, params);
+    let hover_pos = [grasp_pos[0], grasp_pos[1], grasp_pos[2] + 0.16];
     let lift_pos = [grasp_pos[0], grasp_pos[1], grasp_pos[2] + 0.14];
 
     // Optional offscreen renderer (reused across all frames of this attempt).
@@ -198,11 +209,25 @@ pub fn run_attempt(
     for step in 0..total_steps {
         let t = step as f64 * dt;
         let (pos, quat) = if t < 0.8 {
-            let u = smoothstep(t / 0.8);
-            (
-                lerp3(start_pos, grasp_pos, u),
-                tilted_wrist_quat(params.palm_tilt_deg * u),
-            )
+            if params.wrist_pitch_deg > 20.0 {
+                // Top-down pitch approaches over the object first, then descends cleanly.
+                if t < 0.45 {
+                    let u = smoothstep(t / 0.45);
+                    (
+                        lerp3(start_pos, hover_pos, u),
+                        wrist_quat(params.palm_tilt_deg * u, params.wrist_pitch_deg * u),
+                    )
+                } else {
+                    let u = smoothstep((t - 0.45) / 0.35);
+                    (lerp3(hover_pos, grasp_pos, u), grasp_quat)
+                }
+            } else {
+                let u = smoothstep(t / 0.8);
+                (
+                    lerp3(start_pos, grasp_pos, u),
+                    wrist_quat(params.palm_tilt_deg * u, params.wrist_pitch_deg * u),
+                )
+            }
         } else if t < 1.8 {
             (grasp_pos, grasp_quat)
         } else if t < 2.8 {
@@ -218,6 +243,18 @@ pub fn run_attempt(
             hand.command(0, closing(0, params.current_limit));
             for c in 1..7 {
                 hand.command(c, opening(c, params.current_limit));
+            }
+            if params.wrist_pitch_deg > 20.0 {
+                // Pre-flex thumb into an open C-jaw so it drops cleanly across low rims.
+                hand.command(
+                    1,
+                    morpheus_servo::Command::Position {
+                        goal: 2700,
+                        speed: 0,
+                        acceleration: 0,
+                        current_limit: params.current_limit,
+                    },
+                );
             }
         }
         if step == step_close {
@@ -273,12 +310,13 @@ pub fn run_attempt(
         closed_before[i] < 0.88 && currents_before[i].unsigned_abs() > 260
     });
     let contact_count = finger_contact.iter().filter(|&&c| c).count();
-    // Require at least 2 contacting fingers to hold steady during lift (a single
-    // edge finger settling off a tapered cup base does not mean the object dropped).
+    // Side power grasps need >= 2 steady fingers; top-down rim pinches hook the
+    // rim between the opposing thumb and >= 1 finger.
+    let min_held = if params.wrist_pitch_deg > 20.0 { 1 } else { 2 };
     let held_fingers = (0..4)
         .filter(|&i| finger_contact[i] && (closed_after[i] - closed_before[i]) <= 0.15)
         .count();
-    let slipped = contact_count < 2 || held_fingers < 2;
+    let slipped = contact_count < min_held || held_fingers < min_held;
 
     let estimated_tension_n = mean_cable_tension_n(&currents_before, &finger_contact);
 
@@ -317,25 +355,38 @@ pub fn run_attempt(
 
 /// Computes the wrist grasp target purely from `DepthEstimate` and `SkillParams`.
 fn grasp_wrist_pos(est: DepthEstimate, params: SkillParams) -> [f64; 3] {
-    let tilt = params.palm_tilt_deg.to_radians();
-    // At tilt = 0, palm faces +y; rolling around -x tilts the palm downward (-z).
-    let palm_normal = [0.0, tilt.cos(), -tilt.sin()];
-    let standoff = (est.radius + 0.026 - params.radial_offset_m).max(0.025);
+    if params.wrist_pitch_deg > 1.0 {
+        // Top-down rim pinch (`quat_y(70 deg)`): measured link offsets from `tetheria_mount`
+        // are index/middle = (+78 mm, -15 mm, -140 mm) and pre-flexed thumb = (+93 mm, +2 mm, -89 mm).
+        // Aiming behind the -X rim straddles the rim wall between fingers (outside) and thumb (inside).
+        // Top-down rim pinch (`quat_y(pitch)` with C-jaw thumb):
+        // fingers drop outside the -X rim while thumb drops inside the hollow rim.
+        let grasp_x = est.center[0] - 0.025 + params.radial_offset_m;
+        let grasp_y = est.center[1] - 0.006;
+        let grasp_z = (est.height + 0.088 + 0.040 * params.height_frac).max(0.135);
+        return [grasp_x, grasp_y, grasp_z];
+    }
 
-    // Wrist sits ~100 mm behind palm center along -x (fingers point +x).
+    // Side / angled grasp (pitch == 0): palm faces +y, rolled around -x by tilt.
+    let tilt = params.palm_tilt_deg.to_radians();
+    let standoff = (est.radius + 0.026 - params.radial_offset_m).max(0.015);
+    let target_z = params.height_frac * est.height;
+    let palm_normal = [0.0, tilt.cos(), -tilt.sin()];
     let grasp_x = est.center[0] - 0.100;
     let grasp_y = est.center[1] - standoff * palm_normal[1];
-    // Desired contact point on the object lies at height_frac * est.height;
-    // when tilted down, lift the wrist along -palm_normal_z (+z) so the palm
-    // approaches cleanly from above without hitting the counter.
-    let target_z = params.height_frac * est.height;
     let grasp_z = (target_z + 0.015 - standoff * palm_normal[2]).max(0.052);
     [grasp_x, grasp_y, grasp_z]
 }
 
-fn tilted_wrist_quat(palm_tilt_deg: f64) -> [f64; 4] {
-    let half = -0.5 * palm_tilt_deg.to_radians();
-    let rot_x = [half.cos(), half.sin(), 0.0, 0.0];
+fn wrist_quat(palm_tilt_deg: f64, wrist_pitch_deg: f64) -> [f64; 4] {
+    if wrist_pitch_deg > 1.0 {
+        // Pure +Y pitch from neutral hand frame: fingers point straight down (-Z),
+        // thumb directly opposes index/middle along +X.
+        let half_y = 0.5 * wrist_pitch_deg.to_radians();
+        return [half_y.cos(), 0.0, half_y.sin(), 0.0];
+    }
+    let half_x = -0.5 * palm_tilt_deg.to_radians();
+    let rot_x = [half_x.cos(), half_x.sin(), 0.0, 0.0];
     qmul(rot_x, BASE_WRIST_QUAT)
 }
 
@@ -391,7 +442,7 @@ fn lerp3(a: [f64; 3], b: [f64; 3], u: f64) -> [f64; 3] {
 // ---------------------------------------------------------------------------
 
 /// Coarse shape signature computed purely from `DepthEstimate`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ShapeSignature {
     pub radius_mm: f64,
     pub height_mm: f64,
@@ -414,10 +465,12 @@ impl ShapeSignature {
 }
 
 /// One learned object profile stored without overwriting profiles for other shapes.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LearnedProfile {
     pub name: String,
+    #[serde(flatten)]
     pub shape: ShapeSignature,
+    #[serde(flatten)]
     pub params: SkillParams,
     pub attempts: usize,
     pub lesson: String,
@@ -435,55 +488,10 @@ impl ProfileStore {
         let Ok(text) = std::fs::read_to_string(path) else {
             return Self::default();
         };
-        let mut profiles = Vec::new();
-        for block in text.split('{').skip(1) {
-            let Some(end) = block.find('}') else {
-                continue;
-            };
-            let body = &block[..end];
-            let Some(name) = json_str(body, "name") else {
-                continue;
-            };
-            let Some(radius_mm) = json_num(body, "radius_mm") else {
-                continue;
-            };
-            let Some(height_mm) = json_num(body, "height_mm") else {
-                continue;
-            };
-            let Some(current_limit) = json_num(body, "current_limit") else {
-                continue;
-            };
-            let Some(height_frac) = json_num(body, "height_frac") else {
-                continue;
-            };
-            let Some(radial_offset_m) = json_num(body, "radial_offset_m") else {
-                continue;
-            };
-            let Some(thumb_delay_s) = json_num(body, "thumb_delay_s") else {
-                continue;
-            };
-            let Some(palm_tilt_deg) = json_num(body, "palm_tilt_deg") else {
-                continue;
-            };
-            let attempts = json_num(body, "attempts").unwrap_or(1.0).round() as usize;
-            let lesson = json_str(body, "lesson").unwrap_or_default();
-            profiles.push(LearnedProfile {
-                name,
-                shape: ShapeSignature {
-                    radius_mm,
-                    height_mm,
-                },
-                params: SkillParams {
-                    current_limit: current_limit.round() as u16,
-                    height_frac,
-                    radial_offset_m,
-                    thumb_delay_s,
-                    palm_tilt_deg,
-                }
-                .clamped(),
-                attempts,
-                lesson,
-            });
+        let mut profiles: Vec<LearnedProfile> =
+            serde_json::from_str(&text).expect("invalid learned_profiles.json");
+        for p in &mut profiles {
+            p.params = p.params.clamped();
         }
         Self { profiles }
     }
@@ -493,27 +501,10 @@ impl ProfileStore {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).expect("could not create profiles directory");
         }
-        let mut out = String::from("[\n");
-        for (i, p) in self.profiles.iter().enumerate() {
-            let comma = if i + 1 < self.profiles.len() { "," } else { "" };
-            let lesson = p.lesson.replace('"', "'");
-            out.push_str(&format!(
-                "  {{\n    \"name\": \"{}\",\n    \"radius_mm\": {:.1},\n    \"height_mm\": {:.1},\n    \"current_limit\": {},\n    \"height_frac\": {:.3},\n    \"radial_offset_m\": {:.4},\n    \"thumb_delay_s\": {:.3},\n    \"palm_tilt_deg\": {:.1},\n    \"attempts\": {},\n    \"lesson\": \"{}\"\n  }}{}\n",
-                p.name,
-                p.shape.radius_mm,
-                p.shape.height_mm,
-                p.params.current_limit,
-                p.params.height_frac,
-                p.params.radial_offset_m,
-                p.params.thumb_delay_s,
-                p.params.palm_tilt_deg,
-                p.attempts,
-                lesson,
-                comma
-            ));
-        }
-        out.push_str("]\n");
-        std::fs::write(path, out).expect("could not write profiles file");
+        let json = serde_json::to_string_pretty(&self.profiles)
+            .expect("could not serialize profiles")
+            + "\n";
+        std::fs::write(path, json).expect("could not write profiles file");
     }
 
     /// Inserts a new profile or updates an existing one with the same `name`,
@@ -535,17 +526,4 @@ impl ProfileStore {
             .filter(|(_, d)| *d <= max_dist)
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
-}
-
-fn json_str(body: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{key}\": \"");
-    let rest = body.split_once(&needle)?.1;
-    Some(rest.split_once('"')?.0.to_string())
-}
-
-fn json_num(body: &str, key: &str) -> Option<f64> {
-    let needle = format!("\"{key}\": ");
-    let rest = body.split_once(&needle)?.1;
-    let token = rest.split([',', '\n', ' ']).next()?;
-    token.parse::<f64>().ok()
 }
