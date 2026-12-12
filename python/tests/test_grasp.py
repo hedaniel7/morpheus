@@ -1,30 +1,31 @@
-"""A grasp found by `examples/search_grasp.py` lifts the mug with the real arm."""
+"""A grasp found by `examples/search_grasp.py` lifts the mug with the real arm,
+also when the mug is 1 cm away from where the arm expects it."""
 
 import numpy as np
+import pytest
 
 from morpheus import scene
-from morpheus.grasp_search import KNOBS, episode
+from morpheus.grasp_search import KNOBS, MUG_ERRORS, episode
 
-# Found by the single-world search on 2026-12-12. Fragile: rounding these to
-# three digits already makes it fail, which is why the search now dreams over
-# several mug positions.
+# Found by the search over five dreamed mug positions on 2026-12-12.
 FOUND = {
-    "yaw_deg": 52.551128047505536,
-    "pitch_deg": 18.44673075996428,
-    "roll_deg": -33.63583822772112,
-    "height": 0.007189768032933128,
-    "forward": -0.004520831376253507,
-    "toward_palm": -0.005103249903036552,
-    "back_along_fingers": 0.05694715181514181,
-    "back_from_palm": 0.07922085586467997,
-    "thumb_first": 0.4111768055845986,
-    "current_limit": 627.6739028495714,
+    "yaw_deg": 30.42242691022049,
+    "pitch_deg": 9.201637963289084,
+    "roll_deg": -29.487028486491084,
+    "height": 0.00892281443398504,
+    "forward": -3.329871247734206e-05,
+    "toward_palm": -0.019537389245516297,
+    "back_along_fingers": 0.02703367359587512,
+    "back_from_palm": 0.031103607078211967,
+    "thumb_first": 0.37253746003483706,
+    "current_limit": 812.8535271378153,
 }
 
 
-def test_found_grasp_lifts_the_mug():
+@pytest.mark.parametrize("mug_error", MUG_ERRORS)
+def test_found_grasp_lifts_the_mug(mug_error):
     knobs = np.array([FOUND[name] for name, _, _ in KNOBS])
-    result = episode(scene.build(), knobs)
+    result = episode(scene.build(), knobs, mug_error=mug_error)
     assert result.lift > 0.10
     assert result.tilt_deg < 25
     assert result.deepest < 0.003
