@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "morpheus-sim": {
+      "command": "uv",
+      "args": ["run", "python", "-m", "morpheus.mcp_server"]
+    }
+  }
+}
