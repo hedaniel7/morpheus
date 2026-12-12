@@ -26,9 +26,17 @@ WIDTH, HEIGHT, GRID = 640, 480, 80
 CAMERA = "overview"
 
 server = FastMCP("morpheus")
-model = scene.build()
-robot = Robot(model)
-renderer = mujoco.Renderer(model, HEIGHT, WIDTH)
+
+
+def load(obj: str = "cylinder") -> None:
+    """Build the world with `obj` (one of scene.OBJECTS) to grasp."""
+    global model, robot, renderer
+    model = scene.build(obj)
+    robot = Robot(model)
+    renderer = mujoco.Renderer(model, HEIGHT, WIDTH)
+
+
+load()
 
 
 def _hand_report() -> str:
@@ -131,4 +139,8 @@ def reset() -> str:
 
 
 if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--object", choices=scene.OBJECTS, default="cylinder")
+    load(parser.parse_args().object)
     server.run()

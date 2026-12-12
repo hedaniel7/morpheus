@@ -23,8 +23,17 @@ MUG_POS = [0.45, 0.0, 0.05]  # centre of a 10 cm tall mug on the table
 MUG_RADIUS = 0.04
 MUG_MASS = 0.3
 
+# Objects to grasp. The body is always called "mug", whichever it is.
+# Scanned ones come from scripts/setup-objects.sh: (folder, mass kg, friction).
+OBJECTS_DIR = ROOT / ".objects"
+SCANNED = {
+    "mug": ("Room_Essentials_Mug_White_Yellow", 0.35, 0.7),
+    "ramekin": ("BIA_Porcelain_Ramekin_With_Glazed_Rim_35_45_oz_cup", 0.18, 0.55),
+}
+OBJECTS = ["cylinder", *SCANNED]
 
-def build() -> mujoco.MjModel:
+
+def build(obj: str = "cylinder") -> mujoco.MjModel:
     if not ARM_XML.is_file():
         raise FileNotFoundError(f"{ARM_XML} missing: run scripts/setup-rebot.sh")
 
@@ -45,7 +54,7 @@ def build() -> mujoco.MjModel:
     mount.add_site(name="power_grasp", pos=POWER_GRASP, group=4)
     flange.attach_body(mount, "hand/", "")
 
-    _add_world(arm)
+    _add_world(arm, obj)
     return arm.compile()
 
 
@@ -68,7 +77,7 @@ def _remove_gripper(arm: mujoco.MjSpec) -> None:
         arm.joint(joint).range[0] = 0.0
 
 
-def _add_world(spec: mujoco.MjSpec) -> None:
+def _add_world(spec: mujoco.MjSpec, obj: str) -> None:
     world = spec.worldbody
     spec.add_texture(name="grid", type=mujoco.mjtTexture.mjTEXTURE_2D,
                      builtin=mujoco.mjtBuiltin.mjBUILTIN_CHECKER,
@@ -78,10 +87,37 @@ def _add_world(spec: mujoco.MjSpec) -> None:
     world.add_geom(name="table", type=mujoco.mjtGeom.mjGEOM_BOX,
                    pos=[0.3, 0.0, TABLE_TOP - 0.02], size=[0.6, 0.6, 0.02], material="table")
 
-    mug = world.add_body(name="mug", pos=MUG_POS)
-    mug.add_freejoint(name="mug")
-    mug.add_geom(name="mug", type=mujoco.mjtGeom.mjGEOM_CYLINDER,
-                 size=[MUG_RADIUS, 0.05], mass=MUG_MASS, rgba=[0.9, 0.85, 0.3, 1],
-                 friction=[0.5, 0.02, 0.002], priority=1, condim=6)
+    if obj == "cylinder":
+        mug = world.add_body(name="mug", pos=MUG_POS)
+        mug.add_freejoint(name="mug")
+        mug.add_geom(name="mug", type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+                     size=[MUG_RADIUS, 0.05], mass=MUG_MASS, rgba=[0.9, 0.85, 0.3, 1],
+                     friction=[0.5, 0.02, 0.002], priority=1, condim=6)
+    else:
+        _add_scanned(world, *SCANNED[obj])
 
     world.add_camera(name="overview", pos=[0.9, -0.7, 0.7], xyaxes=[0.62, 0.78, 0, -0.35, 0.28, 0.89])
+
+
+def _add_scanned(world: mujoco.MjsBody, folder: str, mass: float, friction: float) -> None:
+    """A 3D-scanned object standing on the table at the mug's x, y. Its origin is its bottom."""
+    xml = OBJECTS_DIR / folder / "model.xml"
+    if not xml.is_file():
+        raise FileNotFoundError(f"{xml} missing: run scripts/setup-objects.sh")
+    child = mujoco.MjSpec.from_file(str(xml))
+    body = child.body("model")
+    hulls = [g for g in body.geoms if g.group == 3]
+    for geom in body.geoms:
+        if geom.group == 3:  # convex hulls: what touches
+            geom.priority, geom.condim = 1, 6
+            geom.friction = [friction, 0.02, 0.002]
+        else:  # the textured surface: what the camera sees, weightless
+            geom.group, geom.density = 0, 0
+    # Scale the density so the hulls weigh `mass` in total.
+    volume = child.compile().body_mass[1] / 1000
+    for geom in hulls:
+        geom.density = mass / volume
+    frame = world.add_frame(pos=[MUG_POS[0], MUG_POS[1], TABLE_TOP + 0.002])
+    attached = frame.attach_body(body, "obj/", "")
+    attached.name = "mug"
+    attached.add_freejoint(name="mug")
