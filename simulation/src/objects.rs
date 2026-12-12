@@ -23,6 +23,9 @@ pub const KITCHEN_DURATION: f64 = 7.4;
 /// Total duration of [`DishRackSequence`], in s.
 pub const DISH_RACK_DURATION: f64 = 8.8;
 
+/// Total duration of [`RackMugSequence`], in s.
+pub const RACK_MUG_DURATION: f64 = 7.2;
+
 /// Curated everyday objects from Google Scanned Objects (CC-BY 4.0).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScannedObject {
@@ -613,6 +616,65 @@ pub fn dish_rack_hand(config: DishRackConfig) -> Hand {
     )
 }
 
+/// Builds the real wire dish-rack scene (`DishRack037`) with a free-body real
+/// 3D-scanned ceramic mug resting upright on the front drying deck (`z = 0.041`),
+/// surrounded by the 98 mm wire side rails and an upright salad plate behind it.
+pub fn dish_rack_mug_hand(mass: f64, friction: f64) -> Hand {
+    let mut spec = MjSpec::from_xml(DISH_RACK_SCENE).expect("could not load the dish-rack scene");
+    // Side-grasp starting pose outside the front-left of the wire rack.
+    let start_pos = [-0.28, -0.18, 0.145];
+    let start_quat = [0.696_364, -0.696_364, -0.122_788, 0.122_788];
+    let target = spec
+        .body_mut("wrist_target")
+        .expect("the scene has no wrist_target");
+    *target.pos_mut() = start_pos;
+    *target.quat_mut() = start_quat;
+    let mount = spec
+        .body_mut("tetheria_mount")
+        .expect("the scene has no tetheria_mount");
+    mount.add_free_joint();
+    *mount.pos_mut() = start_pos;
+    *mount.quat_mut() = start_quat;
+
+    let root = objects_dir();
+    add_dish_rack(&mut spec, &root.join("DishRack037"), [0.0, 0.0, 0.0]);
+
+    // Upright ceramic plate in the back slot acts as a real neighbor obstacle.
+    add_scanned_body(
+        &mut spec,
+        &ScannedBody {
+            prefix: "plate",
+            body_name: "neighbor_plate",
+            model_dir: &root.join(PLATE_MODEL_DIR),
+            pos: plate_slot_pose(),
+            quat: quat_y(std::f64::consts::FRAC_PI_2),
+            free_joint: false,
+            total_mass: None,
+            friction: 0.7,
+        },
+    );
+
+    // Free-body real scanned ceramic mug sitting upright on the front wire deck (z = 0.041).
+    add_scanned_body(
+        &mut spec,
+        &ScannedBody {
+            prefix: "mug",
+            body_name: "object",
+            model_dir: &root.join(ScannedObject::MugWhiteYellow.model_dir()),
+            pos: [-0.095, -0.055, 0.041],
+            quat: quat_z(ScannedObject::MugWhiteYellow.default_yaw()),
+            free_joint: true,
+            total_mass: Some(mass),
+            friction,
+        },
+    );
+
+    Hand::from_model(
+        spec.compile()
+            .expect("could not compile the dish-rack mug scene"),
+    )
+}
+
 /// Scripted pick-and-place of an upright plate from `DishRack037` onto the
 /// wooden counter beside it: approach top rim from above, pinch between thumb
 /// and 4 fingers, lift clear of the wire slots, glide in a smooth arc onto the
@@ -738,6 +800,140 @@ impl DishRackSequence {
         } else if step == (5.85 / dt).round() as usize {
             for c in 0..7 {
                 hand.command(c, opening(c, current_limit));
+            }
+        }
+        hand.step();
+    }
+}
+
+/// Parameters for extracting a drying mug out of the wire dish rack (`DishRack037`).
+#[derive(Debug, Clone, Copy)]
+pub struct RackMugPlan {
+    /// Height above the grasp target to arc over the 98 mm wire rail on approach (m).
+    pub approach_arc_z: f64,
+    /// Vertical grasp offset relative to mug mid-height (m).
+    pub grasp_z_offset: f64,
+    /// Servo current limit.
+    pub current_limit: u16,
+    /// Straight-up lift clearance before carrying out over the front wire rail (m).
+    pub lift_clearance_m: f64,
+}
+
+impl RackMugPlan {
+    /// Naive flat-table strategy: approaches horizontally and snags on the 98 mm wire rail.
+    pub fn naive_table() -> Self {
+        Self {
+            approach_arc_z: 0.0,
+            grasp_z_offset: 0.0,
+            current_limit: 700,
+            lift_clearance_m: 0.14,
+        }
+    }
+
+    /// Obstacle-aware strategy: arcs +18 cm over the wire rail, clears the rail during
+    /// grasp, lifts straight out, and sets the mug upright on the front wooden counter.
+    pub fn over_rail_arc() -> Self {
+        Self {
+            approach_arc_z: 0.18,
+            grasp_z_offset: 0.008,
+            current_limit: 900,
+            lift_clearance_m: 0.18,
+        }
+    }
+}
+
+/// Trajectory + finger commands for [`dish_rack_mug_hand`] driven by [`RackMugPlan`].
+#[derive(Debug, Clone, Copy)]
+pub struct RackMugSequence {
+    plan: RackMugPlan,
+    start: [f64; 3],
+    quat: [f64; 4],
+    over: [f64; 3],
+    grasp: [f64; 3],
+    lift: [f64; 3],
+    carry: [f64; 3],
+    place: [f64; 3],
+    retract: [f64; 3],
+}
+
+impl RackMugSequence {
+    /// Computes wrist waypoints for the mug resting on `DishRack037`'s front drying deck.
+    pub fn from_hand(hand: &Hand, plan: RackMugPlan) -> Self {
+        // Mug sits on the wire drying deck at (-0.095, -0.055, z_base = 0.041, h = 0.105).
+        let mug_center = [-0.095, -0.055, 0.041 + 0.052];
+        let grasp = [
+            mug_center[0] - 0.100,
+            mug_center[1] - 0.068,
+            mug_center[2] + 0.015 + plan.grasp_z_offset,
+        ];
+        let over = [grasp[0], grasp[1], grasp[2] + plan.approach_arc_z];
+        let lift = [grasp[0], grasp[1], grasp[2] + plan.lift_clearance_m];
+        // Carry forward over the front wire rail (y = -0.156) onto the wooden counter,
+        // staying well clear of the upright turquoise plate in the back slot (y = +0.063).
+        let carry = [grasp[0] + 0.05, -0.31, lift[2]];
+        // Counter sits 41 mm below the wire deck; stop slightly above raw offset for soft touchdown.
+        let place = [grasp[0] + 0.05, -0.31, grasp[2] - 0.022];
+        let retract = [place[0] - 0.06, place[1] - 0.05, place[2] + 0.14];
+        Self {
+            plan,
+            start: hand.data().mocap_pos()[0],
+            quat: [0.696_364, -0.696_364, -0.122_788, 0.122_788],
+            over,
+            grasp,
+            lift,
+            carry,
+            place,
+            retract,
+        }
+    }
+
+    /// Wrist target position at time `t`, in s.
+    pub fn wrist_pos(&self, t: f64) -> [f64; 3] {
+        let has_arc = self.plan.approach_arc_z > 0.01;
+        if t < 0.8 {
+            let goal = if has_arc { self.over } else { self.grasp };
+            smooth_lerp(self.start, goal, t / 0.8)
+        } else if t < 1.4 {
+            if has_arc {
+                smooth_lerp(self.over, self.grasp, (t - 0.8) / 0.6)
+            } else {
+                self.grasp
+            }
+        } else if t < 2.4 {
+            self.grasp
+        } else if t < 3.4 {
+            smooth_lerp(self.grasp, self.lift, (t - 2.4) / 1.0)
+        } else if t < 4.7 {
+            smooth_lerp(self.lift, self.carry, (t - 3.4) / 1.3)
+        } else if t < 5.7 {
+            smooth_lerp(self.carry, self.place, (t - 4.7) / 1.0)
+        } else if t < 6.2 {
+            self.place
+        } else {
+            smooth_lerp(self.place, self.retract, (t - 6.2) / 1.0)
+        }
+    }
+
+    /// Drives the wrist and servos for `step` and advances `hand` by one step.
+    pub fn step(&self, hand: &mut Hand, step: usize) {
+        let dt = hand.timestep();
+        hand.set_wrist(self.wrist_pos(step as f64 * dt), self.quat);
+        let lim = self.plan.current_limit;
+        if step == 0 {
+            hand.command(0, closing(0, lim));
+            for c in 1..7 {
+                hand.command(c, opening(c, lim));
+            }
+        } else if step == (1.4 / dt).round() as usize {
+            for c in 3..7 {
+                hand.command(c, closing(c, lim));
+            }
+        } else if step == (1.6 / dt).round() as usize {
+            hand.command(1, closing(1, lim));
+            hand.command(2, closing(2, lim));
+        } else if step == (5.8 / dt).round() as usize {
+            for c in 1..7 {
+                hand.command(c, opening(c, lim));
             }
         }
         hand.step();
