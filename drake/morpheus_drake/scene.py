@@ -9,7 +9,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 from pydrake.all import (
+    AddContactMaterial,
     AddMultibodyPlantSceneGraph,
+    AddRigidHydroelasticProperties,
     BasicVector,
     Box,
     CameraInfo,
@@ -25,6 +27,7 @@ from pydrake.all import (
     MakeRenderEngineVtk,
     MultibodyPlant,
     Parser,
+    ProximityProperties,
     RenderCameraCore,
     RenderEngineVtkParams,
     RgbdSensor,
@@ -113,7 +116,13 @@ class TorqueLimitedArmController(LeafSystem):
         output.SetFromVector(tau)
 
 
-def _prepare_scanned_mug_sdf(objects_dir: Path, cache_dir: Path, mass: float = 0.35) -> Path:
+def _prepare_scanned_mug_sdf(
+    objects_dir: Path,
+    cache_dir: Path,
+    mass: float = 0.35,
+    friction: float = 0.7,
+    hydroelastic_modulus: float | None = None,
+) -> Path:
     """Wraps our real 3D-scanned yellow-interior mug `.obj` meshes into a clean Drake SDF."""
     mug_dir = objects_dir / "Room_Essentials_Mug_White_Yellow"
     vis_obj = mug_dir / "model.obj"
@@ -123,17 +132,18 @@ def _prepare_scanned_mug_sdf(objects_dir: Path, cache_dir: Path, mass: float = 0
         )
     col_objs = sorted(mug_dir.glob("model_collision_*.obj"))
     cache_dir.mkdir(parents=True, exist_ok=True)
-    sdf_path = cache_dir / "mug_white_yellow.sdf"
+    tag = "hydro" if hydroelastic_modulus is not None else "rigid"
+    sdf_path = cache_dir / f"mug_white_yellow_{tag}.sdf"
 
-    root = ET.Element("sdf", version="1.7")
+    root = ET.Element("sdf", version="1.7", **{"xmlns:drake": "http://drake.mit.edu"})
     model = ET.SubElement(root, "model", name="mug")
     link = ET.SubElement(model, "link", name="mug_body")
     inertial = ET.SubElement(link, "inertial")
     ET.SubElement(inertial, "pose").text = "0 0 0.052 0 0 0"
     ET.SubElement(inertial, "mass").text = f"{mass:.4f}"
     inertia = ET.SubElement(inertial, "inertia")
-    for tag, val in [("ixx", 4.5e-4), ("iyy", 4.5e-4), ("izz", 3.5e-4), ("ixy", 0.0), ("ixz", 0.0), ("iyz", 0.0)]:
-        ET.SubElement(inertia, tag).text = f"{val:.6g}"
+    for name, val in [("ixx", 4.5e-4), ("iyy", 4.5e-4), ("izz", 3.5e-4), ("ixy", 0.0), ("ixz", 0.0), ("iyz", 0.0)]:
+        ET.SubElement(inertia, name).text = f"{val:.6g}"
 
     vis = ET.SubElement(link, "visual", name="mug_visual")
     vgeom = ET.SubElement(vis, "geometry")
@@ -149,11 +159,20 @@ def _prepare_scanned_mug_sdf(objects_dir: Path, cache_dir: Path, mass: float = 0
         cgeom = ET.SubElement(c_el, "geometry")
         cmesh = ET.SubElement(cgeom, "mesh")
         ET.SubElement(cmesh, "uri").text = str(col.resolve())
-        surf = ET.SubElement(c_el, "surface")
-        fric = ET.SubElement(surf, "friction")
-        ode = ET.SubElement(fric, "ode")
-        ET.SubElement(ode, "mu").text = "0.7"
-        ET.SubElement(ode, "mu2").text = "0.7"
+        if hydroelastic_modulus is not None:
+            dp = ET.SubElement(c_el, "drake:proximity_properties")
+            ET.SubElement(dp, "drake:compliant_hydroelastic")
+            ET.SubElement(dp, "drake:hydroelastic_modulus").text = f"{hydroelastic_modulus:.6g}"
+            ET.SubElement(dp, "drake:mesh_resolution_hint").text = "0.015"
+            ET.SubElement(dp, "drake:hunt_crossley_dissipation").text = "3.0"
+            ET.SubElement(dp, "drake:mu_dynamic").text = f"{friction:.4g}"
+            ET.SubElement(dp, "drake:mu_static").text = f"{friction:.4g}"
+        else:
+            surf = ET.SubElement(c_el, "surface")
+            fric = ET.SubElement(surf, "friction")
+            ode = ET.SubElement(fric, "ode")
+            ET.SubElement(ode, "mu").text = f"{friction:.4g}"
+            ET.SubElement(ode, "mu2").text = f"{friction:.4g}"
 
     ET.ElementTree(root).write(sdf_path, encoding="utf-8", xml_declaration=True)
     return sdf_path
@@ -164,6 +183,10 @@ def add_table_and_mug(
     objects_dir: Path | None = None,
     cache_dir: Path | None = None,
     mug_xy: tuple[float, float] = (0.38, 0.0),
+    mass: float = 0.35,
+    friction: float = 0.7,
+    hydroelastic_modulus: float | None = None,
+    yaw_rad: float = 0.0,
 ):
     """Adds a wooden kitchen table at z=0 and the real 3D-scanned mug resting on it."""
     obj_dir = Path(objects_dir) if objects_dir else repo_root() / ".objects"
@@ -172,13 +195,25 @@ def add_table_and_mug(
     table_pose = RigidTransform([0.28, 0.0, -0.02])
     table_shape = Box(0.90, 0.80, 0.04)
     if plant.geometry_source_is_registered():
-        plant.RegisterCollisionGeometry(
-            plant.world_body(),
-            table_pose,
-            table_shape,
-            "table_col",
-            CoulombFriction(0.8, 0.6),
-        )
+        if hydroelastic_modulus is not None:
+            table_props = ProximityProperties()
+            AddRigidHydroelasticProperties(table_props)
+            AddContactMaterial(
+                dissipation=2.0,
+                friction=CoulombFriction(0.8, 0.6),
+                properties=table_props,
+            )
+            plant.RegisterCollisionGeometry(
+                plant.world_body(), table_pose, table_shape, "table_col", table_props
+            )
+        else:
+            plant.RegisterCollisionGeometry(
+                plant.world_body(),
+                table_pose,
+                table_shape,
+                "table_col",
+                CoulombFriction(0.8, 0.6),
+            )
         plant.RegisterVisualGeometry(
             plant.world_body(),
             table_pose,
@@ -187,9 +222,17 @@ def add_table_and_mug(
             np.array([0.79, 0.66, 0.49, 1.0]),
         )
 
-    mug_sdf = _prepare_scanned_mug_sdf(obj_dir, cache)
+    mug_sdf = _prepare_scanned_mug_sdf(
+        obj_dir,
+        cache,
+        mass=mass,
+        friction=friction,
+        hydroelastic_modulus=hydroelastic_modulus,
+    )
     (mug_model,) = Parser(plant).AddModels(str(mug_sdf))
-    return mug_model, RigidTransform([mug_xy[0], mug_xy[1], 0.002])
+    return mug_model, RigidTransform(
+        RotationMatrix.MakeZRotation(yaw_rad), [mug_xy[0], mug_xy[1], 0.002]
+    )
 
 
 def add_table_and_cylinder(

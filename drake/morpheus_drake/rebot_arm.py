@@ -4,7 +4,7 @@ Drake's URDF parser needs `.obj` (not `.STL`) for collision meshes and does not
 create actuators unless `<transmission>` tags are present. This module:
 1. Strips the stock 2-jaw gripper so `link6` is a clean flange for the Aero Hand.
 2. Converts the 7 arm link STLs once to `.obj` into a local cache via `trimesh`.
-3. Aligns `joint2`/`joint3` lower limits with `rs_arm.xml` (`-0.2` rad).
+3. Keeps `joint2`/`joint3` lower limits at `0.0 rad` (at `-0.2 rad`, link2 hits link4).
 4. Adds all 6 RoboStride joint actuators (`36 / 14 N·m`) directly in Drake.
 """
 
