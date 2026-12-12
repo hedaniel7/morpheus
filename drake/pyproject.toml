@@ -1,0 +1,26 @@
+[project]
+name = "morpheus-drake"
+version = "0.1.0"
+description = "Drake (pydrake) verifier for reBot B601-RS arm + Aero Hand Open"
+requires-python = ">=3.12"
+dependencies = [
+    "drake>=1.38",
+    "numpy>=2.0",
+    "pillow>=10.0",
+    "trimesh>=4.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["morpheus_drake"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
