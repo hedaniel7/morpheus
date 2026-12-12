@@ -16,8 +16,10 @@ HAND_XML = ROOT / "simulation/model/right_hand.xml"
 FLANGE_POS = [-0.019, -0.002, 0.031]
 FLANGE_QUAT = [0.7071068, 0.0, -0.7071068, 0.0]
 
+POWER_GRASP = [0.15, 0.015, -0.01]
+
 TABLE_TOP = 0.0
-MUG_POS = [0.50, 0.0, 0.05]  # centre of a 10 cm tall mug on the table
+MUG_POS = [0.45, 0.0, 0.05]  # centre of a 10 cm tall mug on the table
 MUG_RADIUS = 0.04
 MUG_MASS = 0.3
 
@@ -36,7 +38,12 @@ def build() -> mujoco.MjModel:
     hand = mujoco.MjSpec.from_file(str(HAND_XML))
     link6 = arm.body("link6")
     flange = link6.add_frame(pos=FLANGE_POS, quat=FLANGE_QUAT)
-    flange.attach_body(hand.body("tetheria_mount"), "hand/", "")
+    mount = hand.body("tetheria_mount")
+    # Where the centre of a ~8 cm mug sits in a power grasp: in front of the
+    # palm (+z of the mount), over the finger roots (+x). Measured from where
+    # the open and closed fingertips are.
+    mount.add_site(name="power_grasp", pos=POWER_GRASP, group=4)
+    flange.attach_body(mount, "hand/", "")
 
     _add_world(arm)
     return arm.compile()

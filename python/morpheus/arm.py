@@ -10,7 +10,7 @@ import numpy as np
 
 JOINTS = [f"joint{i}" for i in range(1, 7)]
 MOTORS = [f"joint{i}_motor" for i in range(1, 7)]
-TCP = "hand/grasp_site"  # point in front of the palm where an object sits
+TCP = "hand/power_grasp"  # where an object sits in a power grasp
 
 # PD gains per joint (N·m/rad, N·m·s/rad). Stiff enough to track, soft enough
 # that a collision saturates the motor instead of crushing through.
@@ -45,23 +45,6 @@ class Arm:
         gravity = self.data.qfrc_bias[self.dofs]
         torque = KP * (self.goal - q) - KD * qd + gravity
         self.data.ctrl[self.motors] = np.clip(torque, -self.limit, self.limit)
-
-    def step(self, steps: int = 1) -> None:
-        for _ in range(steps):
-            self.control()
-            mujoco.mj_step(self.model, self.data)
-
-    def move(self, q_goal: np.ndarray, seconds: float, on_step=None) -> None:
-        """Moves smoothly to `q_goal` in joint space (min-jerk), then lets it settle."""
-        start = self.q
-        n = max(1, int(seconds / self.model.opt.timestep))
-        for i in range(1, n + 1):
-            s = i / n
-            blend = 10 * s**3 - 15 * s**4 + 6 * s**5
-            self.goal = start + blend * (q_goal - start)
-            self.step()
-            if on_step:
-                on_step()
 
     def solve(self, pos, rot, restarts: int = 40) -> np.ndarray:
         """Joint angles that put the TCP at `pos` with rotation `rot`.
