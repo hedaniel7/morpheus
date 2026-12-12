@@ -132,15 +132,33 @@ from scratch:
   automatically matched `heavy_mug (d = 0.44)` purely from depth shape ->
   **ZERO-SHOT PASS on Attempt 1** (`+12.4 cm`, `12.3°` tilt, 0 slip).
 
-## Reproducing & watching the demo
+## Overnight v2 Extensions (Reflex, Generalization, Obstacles & Clutter)
+
+1. **Live 3.4 cm Test-Heft Slip Reflex (`simulation/src/wake_sleep.rs`, `tests/wake_sleep.rs`):**
+   - Pure encoder-only slip sensing misses straight-walled vertical cylinders sliding downward (constant radius -> zero encoder closure change until the rim clears the index finger).
+   - Adding a gentle `+3.4 cm` test-heft + depth lift & encoder check (zero ground truth) catches a heavy slippery unseen `MugPorcelain` (`0.60 kg, μ = 0.22`) live on Attempt 1 (`400 -> 850`, `+10.6 cm` held) while remaining gentle (`400`, 0 triggers) on a grippy `CoffeeJar`.
+2. **30-Episode Randomized Generalization Benchmark (`BENCHMARK.md`, `examples/benchmark.rs`):**
+   - Deterministic seed `202612120135` across `±35 mm` XY shift, `0–360°` random yaw, and random mass/friction (90 total episodes across A–D + unseen E): Baseline `20%` (`6/30`) -> Wake-Sleep Memory `53% strict` (`16/30`) / `63% lift > 8 cm` (`19/30`), with `Cup 6/6 (100%)`, `MugWhiteYellow 5/6 (83%)`, and `CoffeeJar` lifted from `50%` to `83%` by the Test-Heft Reflex at average limit `570`.
+   - Honestly documents failure boundaries: `Ramekin 0/6` under `±35 mm` pose shift (6 mm rim window < single-view depth parallax) and mug handles facing the palm (`yaw 127°–188°`).
+3. **Real Wire Dish Rack Extraction (`DishRack037`, `examples/rack_wake_sleep.rs`, `tests/dish_rack.rs`):**
+   - Wake 1 (naive flat-table approach) snags on the 98 mm wire perimeter rail and knocks the drying mug over (`48.5°`, `+2.9 cm`).
+   - Wake 2 (`RackMugPlan::over_rail_arc`, `+18 cm` approach arc) clears all 160 wire collision geoms and the neighboring upright ceramic plate, lifts `+15.4 cm`, and sets the mug upright (`0.2°` tilt) on the front wooden counter.
+4. **Continuous 3-Object Cluttered Counter Tidying (`depth::segment_objects`, `examples/tidy_counter.rs`, `tests/kitchen.rs`):**
+   - In one uninterrupted MuJoCo simulation with zero ground truth, a single depth frame segments 3 cluttered scanned objects (`CoffeeJar`, `MugWhiteYellow`, `Cup`) via 3D connected components, matches all 3 learned profiles (`tall_jar`, `heavy_mug`, `short_cup`), and clears **3/3 upright onto the porcelain serving tray** (`1.2°`, `1.2°`, `15.8°`).
+
+## Reproducing & watching the demos
 
 ```sh
-# Watch the labeled 1280x960 demo video (generated locally, gitignored)
-mpv .demos/wake_sleep_demo.mp4
+# Watch Demo Video v2 (1280x960 showcase: Ramekin, Slip Reflex, Benchmark, DishRack037, 3/3 Tidying)
+mpv .demos/wake_sleep_v2_demo.mp4
 
-# Re-run the full non-forgetting + zero-shot check in Rust
+# Re-run the full non-forgetting + zero-shot check, benchmark, dish rack, and clutter tidying
 cargo run --release --example wake_sleep -- verify-all
+cargo run --release --example benchmark
+cargo run --release --example rack_wake_sleep
+cargo run --release --example tidy_counter
 
-# Run the automated non-forgetting + zero-shot integration tests
-cargo test --release --test wake_sleep
+# Run the entire automated test suite + strict clippy
+cargo clippy --workspace --all-targets --release -- -D warnings
+cargo test --workspace --release
 ```
